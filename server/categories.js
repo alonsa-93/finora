@@ -1,37 +1,59 @@
 // Categories, normalisation and auto-categorisation.
-// Priority: user rule > (bank) credit-card-debit detection > provider category > keyword rules > fallback,
-// except fuel / bills / car merchants, which outrank the card company's vehicle and utility categories.
+// Priority: user rule > (bank) credit-card-debit detection > known merchant (MERCHANT_RULES) >
+// provider category > keyword rules > fallback. A known merchant outranks the card company's category
+// because that category describes the shop's sector, not what was bought: card companies file
+// Anthropic under "electricity and computers" and Canva under "leisure".
+
+// Sub-categories: every category belongs to a group (the parent). A transaction carries the category
+// id only; the group is for display (the pickers list categories under their group).
+export const GROUPS = [
+  { id: 'food', name: 'אוכל' },
+  { id: 'vehicle', name: 'רכב ותחבורה' },
+  { id: 'home', name: 'בית ומגורים' },
+  { id: 'digital', name: 'דיגיטל ומנויים' },
+  { id: 'family', name: 'בריאות ומשפחה' },
+  { id: 'lifestyle', name: 'קניות ופנאי' },
+  { id: 'finance', name: 'פיננסים' },
+  { id: 'misc', name: 'אחר' },
+  { id: 'income', name: 'הכנסות' },
+  { id: 'neutral', name: 'העברות וחיובי כרטיס' },
+];
 
 // Colours: mid-tone, saturated hues chosen to keep >= 3:1 contrast against both white (#fff)
 // and a dark surface (#1a1b1e) so chart segments stay visible in light and dark themes.
 export const CATEGORIES = [
-  { id: 'groceries', name: 'סופר ומכולת', color: '#2f9e77', kind: 'expense' },
-  { id: 'restaurants', name: 'מסעדות ובתי קפה', color: '#e8590c', kind: 'expense' },
-  { id: 'fuel', name: 'דלק', color: '#b08900', kind: 'expense' },
-  { id: 'transport', name: 'תחבורה ציבורית ומוניות', color: '#1c7ed6', kind: 'expense' },
-  { id: 'car', name: 'רכב וחניה', color: '#7048e8', kind: 'expense' },
-  { id: 'housing', name: 'דיור (שכירות/משכנתא)', color: '#c2255c', kind: 'expense' },
-  { id: 'bills', name: 'חשבונות (חשמל, מים, ארנונה)', color: '#e67700', kind: 'expense' },
-  { id: 'communication', name: 'תקשורת וסלולר', color: '#1098ad', kind: 'expense' },
-  { id: 'health', name: 'בריאות ופארם', color: '#e03131', kind: 'expense' },
-  { id: 'kids', name: 'ילדים וחינוך', color: '#9c36b5', kind: 'expense' },
-  { id: 'shopping', name: 'קניות והלבשה', color: '#d6336c', kind: 'expense' },
-  { id: 'leisure', name: 'פנאי ובילויים', color: '#5c940d', kind: 'expense' },
-  { id: 'travel', name: 'חופשות וטיסות', color: '#3b5bdb', kind: 'expense' },
-  { id: 'subscriptions', name: 'מנויים', color: '#ae3ec9', kind: 'expense' },
-  { id: 'insurance', name: 'ביטוחים', color: '#0b7285', kind: 'expense' },
-  { id: 'fees', name: 'עמלות וריבית', color: '#a0522d', kind: 'expense' },
-  { id: 'cash', name: 'משיכת מזומן', color: '#8d7b68', kind: 'expense' },
-  { id: 'other', name: 'אחר', color: '#868e96', kind: 'expense' },
-  { id: 'salary', name: 'משכורת והכנסות', color: '#2b8a3e', kind: 'income' },
-  { id: 'transfers', name: 'העברות', color: '#4c6ef5', kind: 'neutral' },
-  { id: 'card-payment', name: 'חיוב כרטיס אשראי', color: '#748ffc', kind: 'neutral' },
+  { id: 'groceries', name: 'סופר ומכולת', color: '#2f9e77', kind: 'expense', group: 'food' },
+  { id: 'restaurants', name: 'מסעדות ובתי קפה', color: '#e8590c', kind: 'expense', group: 'food' },
+  { id: 'fuel', name: 'דלק', color: '#b08900', kind: 'expense', group: 'vehicle' },
+  { id: 'transport', name: 'תחבורה ציבורית ומוניות', color: '#1c7ed6', kind: 'expense', group: 'vehicle' },
+  { id: 'car', name: 'רכב וחניה', color: '#7048e8', kind: 'expense', group: 'vehicle' },
+  { id: 'housing', name: 'דיור (שכירות/משכנתא)', color: '#c2255c', kind: 'expense', group: 'home' },
+  { id: 'bills', name: 'חשבונות (חשמל, מים, ארנונה)', color: '#e67700', kind: 'expense', group: 'home' },
+  { id: 'communication', name: 'תקשורת וסלולר', color: '#1098ad', kind: 'expense', group: 'home' },
+  { id: 'home', name: 'משק בית ותחזוקה', color: '#99582a', kind: 'expense', group: 'home' },
+  { id: 'ai', name: 'כלי AI', color: '#845ef7', kind: 'expense', group: 'digital' },
+  { id: 'software', name: 'תוכנה ושירותי ענן', color: '#4263eb', kind: 'expense', group: 'digital' },
+  { id: 'streaming', name: 'סטרימינג ותוכן', color: '#be4bdb', kind: 'expense', group: 'digital' },
+  { id: 'subscriptions', name: 'מנויים אחרים', color: '#ae3ec9', kind: 'expense', group: 'digital' },
+  { id: 'health', name: 'בריאות ופארם', color: '#e03131', kind: 'expense', group: 'family' },
+  { id: 'kids', name: 'ילדים וחינוך', color: '#9c36b5', kind: 'expense', group: 'family' },
+  { id: 'shopping', name: 'קניות והלבשה', color: '#d6336c', kind: 'expense', group: 'lifestyle' },
+  { id: 'leisure', name: 'פנאי ובילויים', color: '#5c940d', kind: 'expense', group: 'lifestyle' },
+  { id: 'travel', name: 'חופשות וטיסות', color: '#3b5bdb', kind: 'expense', group: 'lifestyle' },
+  { id: 'insurance', name: 'ביטוחים', color: '#0b7285', kind: 'expense', group: 'finance' },
+  { id: 'fees', name: 'עמלות וריבית', color: '#a0522d', kind: 'expense', group: 'finance' },
+  { id: 'cash', name: 'משיכת מזומן', color: '#8d7b68', kind: 'expense', group: 'finance' },
+  { id: 'other', name: 'אחר', color: '#868e96', kind: 'expense', group: 'misc' },
+  { id: 'salary', name: 'משכורת והכנסות', color: '#2b8a3e', kind: 'income', group: 'income' },
+  { id: 'transfers', name: 'העברות', color: '#4c6ef5', kind: 'neutral', group: 'neutral' },
+  { id: 'card-payment', name: 'חיוב כרטיס אשראי', color: '#748ffc', kind: 'neutral', group: 'neutral' },
 ];
+export const GROUP_BY_ID = new Map(GROUPS.map((g) => [g.id, g]));
 
 // Not a choice in the category lists: business mode forces it on money moved between the user's own
 // business and private accounts (business.js OWNER_TRANSFER), which is never income or spending.
 export const HIDDEN_CATEGORIES = [
-  { id: 'owner-transfer', name: 'העברה בין העסק לפרטי', color: '#868e96', kind: 'neutral', hidden: true },
+  { id: 'owner-transfer', name: 'העברה בין העסק לפרטי', color: '#868e96', kind: 'neutral', group: 'neutral', hidden: true },
 ];
 export const CATEGORY_BY_ID = new Map([...CATEGORIES, ...HIDDEN_CATEGORIES].map((c) => [c.id, c]));
 export const isValidCategory = (id) => typeof id === 'string' && CATEGORY_BY_ID.has(id) && !CATEGORY_BY_ID.get(id).hidden;
@@ -73,11 +95,15 @@ const PROVIDER_MAP = [
   [/דלק|fuel|gas station/i, 'fuel'],
   [/תחבור|transport/i, 'transport'],
   [/רכב|מוסך|חניה|automotive|parking/i, 'car'],
-  [/חשמל|מים|גז|ארנונה|עירי|utilit/i, 'bills'],
+  // "Electricity and computers" / "electrical goods" is a shop sector, not the electricity bill: the
+  // merchant decides between software and shopping (see categorize).
+  [/מחשבים|תוכנה|אלקטרוניקה|מוצרי\s*חשמל|computer|software|electronics/i, 'tech'],
+  // Whole words only: "תשלומים" is not water (מים) and "מגזין" is not gas (גז).
+  [/חשמל|(?<![א-ת])מים(?![א-ת])|(?<![א-ת])גז(?![א-ת])|ארנונה|עירי|utilit/i, 'bills'],
   [/תקשורת|סלולר|טלפון|אינטרנט|telecom/i, 'communication'],
   [/רפוא|בריאות|פארם|קופ.ח|health|pharm|medical/i, 'health'],
   [/חינוך|ילדים|צעצוע|education|school/i, 'kids'],
-  [/אופנה|הלבשה|הנעלה|ביגוד|ריהוט|בית|חשמל ואלקטרוניקה|מחשבים|קניות|כלבו|shopping|cloth|fashion|electronics/i, 'shopping'],
+  [/אופנה|הלבשה|הנעלה|ביגוד|ריהוט|(?<![א-ת])(?:ל|ה|ו)?בית(?![א-ת])|קניות|כלבו|shopping|cloth|fashion/i, 'shopping'],
   [/פנאי|בילוי|ספורט|תרבות|קולנוע|leisure|entertainment|sport/i, 'leisure'],
   [/תיירות|טיס|מלונ|נופש|travel|airline|hotel/i, 'travel'],
   [/ביטוח|insurance/i, 'insurance'],
@@ -88,6 +114,55 @@ export function mapProviderCategory(cat) {
   for (const [re, id] of PROVIDER_MAP) if (re.test(cat)) return id;
   return null;
 }
+
+// ---- Known merchants: names that say what was bought, whatever sector the card company filed -----
+// Unambiguous brand names only (a generic word such as "קפה" or "park" belongs in KEYWORD_RULES, where
+// the card company's category still wins). First match wins, so the narrow names come first.
+const W = (s) => new RegExp(`(?<![a-z0-9])(?:${s})(?![a-z0-9])`, 'i'); // whole Latin word(s)
+const MERCHANT_RULES = [
+  ['leisure', [W('xbox|playstation|nintendo|steam(?:games|powered)?')]],
+  ['ai', [
+    W('anthropic|claude(?:\\.ai)?|openai|chatgpt|midjourney|perplexity|elevenlabs|runwayml|runway|higgsfield|heygen'),
+    W('suno|replicate|hugging\\s*face|huggingface|gemini|copilot|cursor|windsurf|codeium|lovable|openrouter|deepseek|mistral'),
+    W('x\\.ai|grok|manus|cartesia|ideogram|synthesia|descript|notebooklm|base44|wispr|jasper\\.ai|leonardo\\.ai|otter\\.ai|fireflies\\.ai'),
+    W('gamma\\.app|pika\\.art|klingai|kling\\s*ai|bolt\\.new|poe\\.com|v0\\.(?:dev|app)|groq|together\\.ai|stability\\.ai|krea\\.ai|luma\\s*ai|lumalabs'),
+    W('canva'), // design with AI: the user files it with the AI tools
+  ]],
+  ['streaming', [
+    W('netflix|spotify|youtube|disney\\s*(?:plus|\\+)?|amazon\\s*prime|prime\\s*video|apple\\s*(?:tv|music)|hbo|deezer|tidal|audible|kindle|twitch|crunchyroll|paramount\\+?'),
+    /netflix|spotify|youtube/i, /נטפליקס/, /ספוטיפיי/, /דיסני/, /סלקום\s*tv|cellcom\s*tv/i, /partner\s*tv|פרטנר\s*tv/i, /next\s*tv/i, /sting\s*tv|סטינג/i, /free\s*tv|פרי\s*טי\s*וי/i,
+  ]],
+  ['software', [
+    W('make\\.com|zapier|n8n|notion|figma|adobe|microsoft|msft|office\\s*365|dropbox|github|gitlab|vercel|supabase|netlify|cloudflare'),
+    W('aws|amazon\\s*web\\s*services|digitalocean|heroku|godaddy|namecheap|wix(?:\\.com)?|squarespace|shopify|wordpress|slack|atlassian|jira|trello'),
+    W('monday\\.com|airtable|miro\\.com|linear\\.app|loom\\.com|1password|lastpass|nordvpn|expressvpn|grammarly|calendly|mailchimp|hubspot'),
+    W('composio|jetbrains|elementor|envato|capcut|typeform|evernote|todoist|zoom(?:\\.us|\\.com)?|icloud|itunes|apple\\.com|google'),
+    /גוגל/, /מיקרוסופט/, /אדובי/, /דרופבוקס/, /חשבונית\s*ירוקה/,W('greeninvoice|icount'),
+  ]],
+  // Energy and water suppliers before the phone companies: "סלקום אנרגיה" is the electricity bill.
+  ['bills', [
+    /חברת\s*החשמל/, /חשמל\s*לישראל/, W('iec'), /(?:סלקום|פרטנר|בזק|הוט|אלקטרה|אמישראגז|פזגז)\s*(?:אנרגיה|פאוור|חשמל)/, W('(?:cellcom|partner|bezeq|hot|electra)\\s*(?:energy|power)'),
+    /ארנונה/, /עיריית|עירית(?![א-ת])/, /מועצה\s*(?:אזורית|מקומית)/, /(?:^|\s)מ\.\s?[מא]\.?\s/, /(?:^|\s)מוא"?ז\s/,
+    /מי\s*אביבים/, /הגיחון/, /מי\s*(?:שבע|כרמל|רעננה|נתניה|מודיעין|הרצליה)/, /תאגיד\s*(?:ה)?מים/, /סופרגז/, /אמישראגז/, /פזגז/, /דור\s*גז/,
+  ]],
+  ['home', [/שטראוס\s*מים/, W('strauss\\s*water|tami\\s*4'), /תמי\s*4/, /מי\s*עדן/, /נביעות/, /בר\s*מים/]],
+  ['communication', [
+    /סלקום/, W('cellcom'), /פלאפון/, W('pelephone'), /פרטנר/, /בזק/, W('bezeq'), /הוט\s*מובייל/, W('hot\\s*mobile'), /גולן\s*טלקום/, W('golan\\s*telecom'),
+    /012\s*(?:סמייל|smile)/i, /019\s*(?:מובייל|טלזר)/, /רמי\s*לוי\s*תקשורת/, W('we4g'), /אקספון/, W('xphone'),
+  ]],
+  ['car', [/פוינטר/, W('pointer'), /איתוראן/, W('ituran')]],
+];
+
+function merchantCategory(desc) {
+  const s = String(desc || '');
+  for (const [cat, patterns] of MERCHANT_RULES) {
+    for (const re of patterns) if (re.test(s)) return cat;
+  }
+  return null;
+}
+
+/** A web service by its billing name: a domain ("MAKE.COM") or a processor prefix ("PADDLE* APP"), no Hebrew. */
+const looksDigital = (desc) => !/[א-ת]/.test(desc) && /\.(?:com|io|ai|app|dev|net|org|co|so|us|me)(?![a-z])|\*/i.test(desc);
 
 // ---- Keyword rules for well-known Israeli merchants (Hebrew + English) -------------------------
 const KEYWORD_RULES = [
@@ -100,7 +175,7 @@ const KEYWORD_RULES = [
   ['kids', [/גן\s*ילדים/, /גן\s*חובה/, /צהרון/, /מעון/, /בית\s*ספר/, /חוג/, /קייטנה/, /תלמוד\s*תורה/, /אוניברסיט/, /מכללה/, /סטימצקי/, /steimatzky/i, /צומת\s*ספרים/, /טויס\s*אר\s*אס|toys\s*r\s*us/i, /שילב/, /שגב\s*קידס/, /kidz|kids/i]],
   ['bills', [/חברת\s*החשמל/, /חשמל\s*לישראל/, /\biec\b/i, /ארנונה/, /עיריית/, /מועצה\s*(?:אזורית|מקומית)/, /מי\s*אביבים/, /הגיחון/, /מי\s*(?:שבע|כרמל|רעננה|נתניה|מודיעין|הרצליה)/, /תאגיד\s*מים/, /סופרגז/, /אמישראגז/, /פזגז/, /דור\s*גז/, /electric/i]],
   ['communication', [/פרטנר/, /partner/i, /סלקום/, /cellcom/i, /פלאפון/, /pelephone/i, /הוט\s*מובייל/, /hot\s*mobile/i, /גולן\s*טלקום/, /golan/i, /(?<![א-ת])הוט(?![א-ת])/, /\bhot\b/i, /בזק/, /bezeq/i, /\byes\b/i, /^יס(?![א-ת])(?!\s*פלאנט)/, /012\s*(?:סמייל|smile)/i, /019\s*(?:מובייל|טלזר)/, /רמי\s*לוי\s*תקשורת/, /we4g|we\s*com/i, /אקספון/, /xphone/i]],
-  ['subscriptions', [/netflix/i, /נטפליקס/, /spotify/i, /ספוטיפיי/, /apple\.com|itunes|icloud/i, /google\s*(?:play|storage|one)/i, /youtube/i, /disney/i, /amazon\s*prime/i, /chatgpt|openai/i, /microsoft|office\s*365/i, /adobe/i, /dropbox/i, /סלקום\s*tv|cellcom\s*tv/i, /partner\s*tv/i, /next\s*tv/i, /הולמס\s*פלייס/, /holmes\s*place/i, /גו\s*אקטיב|go\s*active/i, /שופרסל\s*אונליין\s*מנוי/, /מנוי/]],
+  ['subscriptions', [/הולמס\s*פלייס/, /holmes\s*place/i, /גו\s*אקטיב|go\s*active/i, /שופרסל\s*אונליין\s*מנוי/, /מנוי/]],
   ['insurance', [/ביטוח/, /insurance/i, /הראל/, /\bharel\b/i, /מגדל/, /migdal/i, /הפניקס/, /phoenix/i, /כלל\s*(?:ביטוח|חברה)/, /מנורה/, /menora/i, /איילון/, /ayalon/i, /ליברה/, /libra/i, /\b9\s*מיליון/, /wesure/i, /שירביט/]],
   ['health', [/סופר[\s-]*פארם/, /super[\s-]*pharm/i, /\bbe\b\s*פארם|בי\s*פארם/, /good\s*pharm|גוד\s*פארם/, /מכבי/, /maccabi/i, /כללית/, /clalit/i, /מאוחדת/, /meuhedet/i, /לאומית/, /leumit/i, /בית\s*מרקחת/, /pharm/i, /רופא/, /מרפאה/, /שיניים/, /dental/i, /אופטיקה|optic/i, /עיניים/]],
   ['groceries', [/שופרסל/, /shufersal/i, /רמי\s*לוי/, /rami\s*levy/i, /יוחננוף/, /yochananof/i, /ויקטורי/, /victory/i, /מגה\s*בעיר/, /יינות\s*ביתן/, /אושר\s*עד/, /osher\s*ad/i, /חצי\s*חינם/, /טיב\s*טעם/, /tiv\s*taam/i, /am:?pm/i, /פרש\s*מרקט|fresh\s*market/i, /קרפור|carrefour/i, /מחסני\s*השוק/, /סטופ\s*מרקט/, /ברקת/, /זול\s*ובגדול/, /קשת\s*טעמים/, /מכולת/, /מינימרקט/, /סופרמרקט/, /(?<![א-ת])שוק(?![א-ת])/, /מאפי/, /קצביה|אטליז/, /פירות\s*וירקות/, /ירקן/, /wolt\s*market/i]],
@@ -138,6 +213,9 @@ export function categorize(t, ctx) {
   }
   if (cardPay) return { category: 'card-payment', source: 'auto', isCardPayment: true };
 
+  const known = merchantCategory(t.description);
+  if (known) return { category: known, source: 'auto', isCardPayment: false };
+
   const text = `${t.description || ''} ${t.memo || ''}`;
   const kw = keywordCategory(t.description) ?? keywordCategory(text);
 
@@ -152,6 +230,11 @@ export function categorize(t, ctx) {
     return { category: kw, source: 'auto', isCardPayment: false };
   }
   if (prov === 'fuel-or-bills') prov = kw ? null : 'fuel'; // unknown merchant there: most often a station
+  const digital = looksDigital(String(t.description || ''));
+  // A computers / electronics shop sector: a web service is software, anything else is a purchase.
+  if (prov === 'tech') prov = kw ? null : digital ? 'software' : 'shopping';
+  // Card companies file web services (video calls, hosting) under "communication" with the phone bill.
+  if (prov === 'communication' && digital && !kw) prov = 'software';
   if (prov) return { category: prov, source: 'provider', isCardPayment: false };
   if (kw && kw !== 'salary') return { category: kw, source: 'auto', isCardPayment: false };
 

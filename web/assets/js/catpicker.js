@@ -4,7 +4,6 @@ import { h, icon } from './dom.js';
 import { openMenu } from './layers.js';
 import { state } from './store.js';
 
-const KIND_GROUP = { expense: 'הוצאות', income: 'הכנסות', neutral: 'העברות וחיובי כרטיס' };
 
 /**
  * pickCategory(anchorOrPoint, { current, onPick(categoryId) })
@@ -16,16 +15,16 @@ export function pickCategory(pos, { current, onPick }) {
   const build = (q) => {
     const needle = q.trim();
     const items = [];
-    for (const kind of ['expense', 'income', 'neutral']) {
-      const cats = state.categories.filter((c) => c.kind === kind && (!needle || c.name.includes(needle)));
-      if (!cats.length) continue;
-      items.push({ group: KIND_GROUP[kind] });
-      for (const c of cats) {
-        items.push({
-          label: c.name, swatch: c.color, kbd: c.id === current ? 'נוכחית' : null,
-          onSelect: () => onPick(c.id),
-        });
-      }
+    // Categories come grouped (the group is the parent: "דיגיטל ומנויים" > "כלי AI"); typing a
+    // group's name lists everything under it.
+    let group = null;
+    for (const c of state.categories) {
+      if (needle && !c.name.includes(needle) && !(c.group || '').includes(needle)) continue;
+      if (c.group !== group) { group = c.group; items.push({ group: group || 'אחר' }); }
+      items.push({
+        label: c.name, swatch: c.color, kbd: c.id === current ? 'נוכחית' : null,
+        onSelect: () => onPick(c.id),
+      });
     }
     return items;
   };

@@ -85,7 +85,10 @@ test('separation end to end: lenses match lensRows(), the sides add up, no leaks
   const descs = (items) => new Set(items.map((t) => t.description));
   const bizD = descs(sides.business.items);
   const privD = descs(sides.private.items);
-  const onlyIn = (a, b) => [...a].filter((d) => d.length >= 5 && ![...b].some((o) => o.includes(d) || d.includes(o)));
+  // A card company's name is also the name of its account ("ישראכרט •8812"), which every lens lists:
+  // such a description cannot tell a leak from the account list.
+  const isAccountName = (d) => accounts.some((a) => String(a.name || '').includes(d));
+  const onlyIn = (a, b) => [...a].filter((d) => d.length >= 5 && !isAccountName(d) && ![...b].some((o) => o.includes(d) || d.includes(o)));
   const privOnly = onlyIn(privD, bizD);
   const bizOnly = onlyIn(bizD, privD);
   assert.ok(privOnly.length > 5 && bizOnly.length > 3, 'there are side-only merchants to look for');

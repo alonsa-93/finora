@@ -4,7 +4,7 @@ import { toILS } from './money.js';
 import { buildDataset } from './analytics.js';
 import { todayISO, monthOf, addMonths } from './dates.js';
 import { randomBytes } from 'node:crypto';
-import { CATEGORY_BY_ID, CATEGORIES, normalizeDescription } from './categories.js';
+import { CATEGORY_BY_ID, CATEGORIES, GROUP_BY_ID, normalizeDescription } from './categories.js';
 import { tx, getSetting } from './db.js';
 import { lensRows, LENSES } from './business.js';
 
@@ -384,7 +384,7 @@ export function undoChange(db, undoId) {
 }
 
 export function categoriesOut() {
-  return [...CATEGORY_BY_ID.values()].map((c) => ({ id: c.id, name: c.name, color: c.color, kind: c.kind }));
+  return [...CATEGORY_BY_ID.values()].map((c) => ({ id: c.id, name: c.name, color: c.color, kind: c.kind, group: GROUP_BY_ID.get(c.group)?.name || '' }));
 }
 
 export function exportRows(db, { from, to, lens }) {

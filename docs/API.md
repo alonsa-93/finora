@@ -185,9 +185,9 @@ folder, deleted with the connection) so the site recognises the computer on late
 
 ### GET /api/categories
 ```json
-[{ "id": "groceries", "name": "סופר ומכולת", "color": "#2f9e77", "kind": "expense" }]
+[{ "id": "groceries", "name": "סופר ומכולת", "color": "#2f9e77", "kind": "expense", "group": "אוכל" }]
 ```
-`kind`: `"expense" | "income" | "neutral"`. `neutral` (transfers, card payments) never counts as spending.
+`kind`: `"expense" | "income" | "neutral"`. `neutral` (transfers, card payments) never counts as spending. `group` is the name of the parent the category is listed under ("דיגיטל ומנויים" holds AI tools, software, streaming and other subscriptions); a transaction carries the category id only.
 
 ### GET /api/transactions
 Query: `from`, `to`, `month`, `accountId`, `category`, `q` (text search; a number also matches the

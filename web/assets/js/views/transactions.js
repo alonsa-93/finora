@@ -30,7 +30,6 @@ const COLS = [
   { id: 'processed', label: 'תאריך החיוב (כשהוא שונה)' },
 ];
 const SOURCE_LABEL = { auto: 'זוהתה אוטומטית', user: 'נקבעה על ידך', provider: 'לפי חברת האשראי או הבנק' };
-const KIND_GROUP = { expense: 'הוצאות', income: 'הכנסות', neutral: 'העברות וחיובי כרטיס' };
 const TIP = {
   pending: 'העסקה עוד לא נקלטה סופית אצל חברת האשראי. הסכום עשוי להשתנות.',
   cardpay: 'זה החיוב החודשי של כרטיס האשראי בחשבון הבנק. העסקאות עצמן כבר מופיעות בנפרד, ולכן הוא לא נספר בהוצאות.',
@@ -150,8 +149,10 @@ export function mountTransactions(container, params) {
       ...state.accounts.map((a) => ({ value: String(a.id), label: accountText(a.name), hint: a.type === 'bank' ? 'בנק' : 'כרטיס' })),
     ], filters.accountId || '');
     const catOpts = [{ value: '', label: 'כל הקטגוריות' }];
-    for (const kind of ['expense', 'income', 'neutral']) {
-      state.categories.filter((c) => c.kind === kind).forEach((c, i) => catOpts.push({ value: c.id, label: c.name, swatch: c.color, group: i === 0 ? KIND_GROUP[kind] : null }));
+    let group = null;
+    for (const c of state.categories) {
+      catOpts.push({ value: c.id, label: c.name, swatch: c.color, group: c.group !== group ? (c.group || 'אחר') : null });
+      group = c.group;
     }
     catBox.setOptions(catOpts, filters.category || '');
     for (const r of dirSeg.querySelectorAll('input')) r.checked = r.value === (filters.direction || '');

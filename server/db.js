@@ -323,7 +323,9 @@ function migrate(kind, db) {
   }
   // Category rules changed (v2: fuel is its own category, merchant beats a mixed card category):
   // re-run auto categorisation on every row the user did not set. User choices stay.
-  const CATEGORIES_VERSION = 2;
+  // v3: AI tools, software, streaming and household are their own categories, and a known merchant
+  // beats the card company's sector (Anthropic was "bills", Canva "leisure").
+  const CATEGORIES_VERSION = 3;
   const cv = Number(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get()?.value || 1);
   if (cv < CATEGORIES_VERSION) {
     const rules = loadRules(db);

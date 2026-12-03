@@ -77,7 +77,7 @@ test('categorisation priorities and card-payment detection', () => {
   assert.equal(c('כרטיסי אשראי לי', -500000, 'bank').category, 'card-payment');
   assert.equal(c('ישראכרט', -5000, 'card').category, 'other'); // only bank lines are card payments
   assert.equal(c('שופרסל דיל', -10000).category, 'groceries');
-  assert.equal(c('NETFLIX.COM', -4990).category, 'subscriptions');
+  assert.equal(c('NETFLIX.COM', -4990).category, 'streaming');
   assert.equal(c('פז אפליקציה', -20000).category, 'fuel');
   // Max's mixed "fuel, electricity and gas" category: the merchant decides; fuel stays fuel only.
   const mixed = { providerCategory: 'דלק, חשמל וגז' };
@@ -97,6 +97,54 @@ test('categorisation priorities and card-payment detection', () => {
   const rules = new Map([[cats.normalizeDescription('שופרסל דיל'), 'restaurants']]);
   assert.equal(c('שופרסל דיל', -10000, 'card', { rules }).category, 'restaurants');
   assert.equal(c('שופרסל דיל', -10000, 'card', { rules }).source, 'user');
+});
+
+test('a known merchant beats the card company sector; sectors match whole words', () => {
+  const c = (description, providerCategory, accountType = 'card') => cats.categorize({ description, amount: -1000, providerCategory }, { accountType, rules: new Map() }).category;
+  // What the card companies filed these under: bills, bills, leisure, communication, fuel, transport.
+  assert.equal(c('ANTHROPIC* CLAUDE SUB ANTHROPIC.COM', 'חשמל ומחשבים'), 'ai');
+  assert.equal(c('WWW.MAKE.COM WWW.MAKE.COM US', 'חשמל ומחשבים'), 'software');
+  assert.equal(c('CANVA* 05075-56879331 SYDNEY', 'פנאי ובילוי'), 'ai');
+  assert.equal(c('ZOOM.COM 888-799-9666 ZOOM.US', 'תקשורת'), 'software');
+  assert.equal(c('שטראוס מים בע"מ הו"ק', 'דלק, חשמל וגז'), 'home');
+  assert.equal(c('פוינטר', 'תחבורה'), 'car');
+  assert.equal(c('מ.מ. ירוחם', null), 'bills');
+  assert.equal(c('OPENAI *CHATGPT SUBSCR', null), 'ai');
+  assert.equal(c('GOOGLE *YouTubePremium', null), 'streaming');
+  assert.equal(c('MICROSOFT*XBOX', 'מחשבים'), 'leisure');
+  assert.equal(c('סלקום אנרגיה', 'תקשורת'), 'bills');
+  assert.equal(c('סלקום ישראל בע"מ', 'תקשורת'), 'communication');
+  assert.equal(c('מנורה מבטחים ביטוח בריאו', 'ביטוח'), 'insurance');
+  // The sector alone: a computers sector is software for a web service and shopping for a shop.
+  assert.equal(c('SOMEAPP.IO', 'חשמל ומחשבים'), 'software');
+  assert.equal(c('SOMEAPP.IO', 'שירותי תקשורת'), 'software');
+  assert.equal(c('חנות כלשהי', 'חשמל ומחשבים'), 'shopping');
+  assert.equal(c('חנות כלשהי', 'מוצרי חשמל'), 'shopping');
+  assert.equal(c('XYZ', 'תשלומים'), 'other'); // not water (מים)
+  assert.equal(c('XYZ', 'מגזינים'), 'other'); // not gas (גז)
+  assert.equal(c('XYZ', 'מים וחשמל'), 'bills');
+  for (const cat of cats.CATEGORIES) assert.ok(cats.GROUP_BY_ID.has(cat.group), `${cat.id} has a group`);
+});
+
+test('upgrade: old automatic categories are re-run, the user\'s own choices stay', async () => {
+  const acc = newAccount(40);
+  // Two rows as version 2 left them: the card company's sector decided, and one the user set by hand.
+  store.ingestTransactions(db, { accountId: acc, accountType: 'card', windowStart: '2026-11-01', now: NOW, txns: [
+    t({ date: '2026-11-02', description: 'ANTHROPIC* CLAUDE SUB', amount: -8000, providerCategory: 'חשמל ומחשבים' }),
+    t({ date: '2026-11-03', description: 'CANVA* 05075', amount: -5000, providerCategory: 'פנאי ובילוי' }),
+  ] });
+  const idOf = (d) => db.prepare('SELECT id FROM transactions WHERE account_id = ? AND description = ?').get(acc, d).id;
+  const auto = idOf('ANTHROPIC* CLAUDE SUB'); const mine = idOf('CANVA* 05075');
+  db.prepare("UPDATE transactions SET category = 'bills', category_source = 'provider' WHERE id = ?").run(auto);
+  db.prepare("UPDATE transactions SET category = 'leisure', category_source = 'user' WHERE id = ?").run(mine);
+  db.prepare("UPDATE settings SET value = '2' WHERE key = 'categories_version'").run();
+  const { closeAll, openDb } = await import('../db.js');
+  closeAll();
+  db = openDb('real');
+  const cat = (id) => db.prepare('SELECT category, category_source FROM transactions WHERE id = ?').get(id);
+  assert.deepEqual({ ...cat(auto) }, { category: 'ai', category_source: 'auto' });
+  assert.deepEqual({ ...cat(mine) }, { category: 'leisure', category_source: 'user' });
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get().value, '3');
 });
 
 test('scrub removes secrets, ids and emails from error text', () => {
