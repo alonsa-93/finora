@@ -151,6 +151,18 @@ test('insights: category spike needs a meaningful absolute and relative gap', ()
   assert.equal(spike.category, 'restaurants');
   assert.equal(spike.amount, 580);
   assert.deepEqual(spike.action.filter, { category: 'restaurants', month: '2026-11' });
+  // the insight quotes the numbers of the category table beside it: one "usual" per category
+  const shown = computeSummary(ds(rows, today), '2026-11').byCategory.find((c) => c.category === 'restaurants');
+  assert.equal(spike.impact, Math.round(shown.amount) - Math.round(shown.avg3m));
+  assert.equal(spike.severity, 'warning');
+  assert.match(spike.body, /בעיקר: מסעדה א, מסעדה ב\./);
+  // payments of an instalment plan begun earlier are known, not a new habit: no spike for them
+  const plan = baseHistory(today);
+  plan.push(row({ date: '2026-11-06', amount: -400, description: 'ארומה', category: 'restaurants' }));
+  for (const [k, m] of ['2026-10', '2026-11'].entries()) {
+    for (const name of ['מחסני חשמל', 'קיי אס פי']) plan.push(row({ date: `${m}-05`, amount: -350, description: name, category: 'restaurants', instNumber: k + 4, instTotal: 10 }));
+  }
+  assert.equal(computeInsights(ds(plan, today), '2026-11').filter((i) => i.type === 'categorySpike').length, 0);
   // small change => no spike
   const quiet = computeInsights(ds([...baseHistory(today), row({ date: '2026-11-05', amount: -450, category: 'restaurants', description: 'ארומה' })], today), '2026-11');
   assert.equal(quiet.filter((i) => i.type === 'categorySpike').length, 0);
@@ -225,4 +237,59 @@ test('savings rate insight uses last complete month for the current month', () =
   assert.ok(s);
   assert.deepEqual(s.action.filter, { month: '2026-10' });
   assert.equal(s.amount, 15000 - 1900);
+});
+
+test('a normal month: the average of the three full months before, and the same days of it; categories say what is inside', () => {
+  const today = '2026-11-15';
+  const rows = baseHistory(today);
+  rows.push(row({ date: '2026-11-03', amount: -375, description: 'שופרסל דיל' }));
+  rows.push(row({ date: '2026-11-10', amount: -500, description: 'שופרסל דיל' }));
+  rows.push(row({ date: '2026-11-12', amount: -90, description: 'קיוסק הפינה', category: 'other' }));
+  rows.push(row({ date: '2026-11-13', amount: -40, description: 'חניון', category: 'other' }));
+  const s = computeSummary(ds(rows, today), '2026-11');
+  assert.deepEqual(s.normal.months, ['2026-08', '2026-09', '2026-10']);
+  assert.equal(s.normal.expenses, 1900, '4 x 375 + 2 x 200 a month');
+  assert.equal(s.normal.expensesToDate, 950, 'until the 15th: two shops and one cafe');
+  assert.equal(s.normal.income, 15000);
+  assert.equal(s.normal.incomeToDate, 15000, 'the salary comes on the 10th');
+  const g = s.byCategory.find((c) => c.category === 'groceries');
+  assert.equal(g.avg3m, 1500);
+  assert.equal(g.avgToDate, 750);
+  assert.deepEqual(g.top, [{ description: 'שופרסל דיל', amount: 875 }]);
+  assert.equal(g.bimonthly, null);
+  assert.deepEqual(s.byCategory.find((c) => c.category === 'other').top.map((m) => m.description), ['קיוסק הפינה', 'חניון']);
+  // a month that ended is weighed against ITS three months before
+  assert.deepEqual(computeSummary(ds(rows, today), '2026-10').normal.months, ['2026-07', '2026-08', '2026-09']);
+  // no full month before: nothing to weigh against
+  assert.equal(computeSummary(ds(rows.filter((r) => r.date >= '2026-11-01'), today), '2026-11').normal, null);
+});
+
+test('a category with a bill that comes every second month is marked, so its swing is not read as a change', () => {
+  const today = '2026-11-15';
+  const rows = baseHistory(today);
+  for (const m of ['2026-01', '2026-03', '2026-05', '2026-07', '2026-09', '2026-11']) {
+    rows.push(row({ bank: true, date: `${m}-05`, amount: -640, description: 'חברת החשמל', category: 'utilities' }));
+  }
+  const s = computeSummary(ds(rows, today), '2026-11');
+  assert.deepEqual(s.byCategory.find((c) => c.category === 'utilities').bimonthly, { name: 'חברת החשמל', charged: true }, 'which bill, and that it came this month');
+  assert.equal(s.byCategory.find((c) => c.category === 'groceries')?.bimonthly ?? null, null);
+  // the month without the bill: the usual holds it, this month does not; the view can say why it is lower
+  rows.push(row({ bank: true, date: '2026-10-07', amount: -90, description: 'מי אביבים', category: 'utilities' }));
+  const oct = computeSummary(ds(rows, today), '2026-10').byCategory.find((c) => c.category === 'utilities');
+  assert.deepEqual(oct.bimonthly, { name: 'חברת החשמל', charged: false });
+});
+
+test('forecast: the rest of the month is what months usually spend after this day, not the whole-month daily rate', () => {
+  // front-loaded months: 2,000 in the first eight days, then 100 on the 25th
+  const today = '2026-11-10';
+  const rows = [];
+  for (const m of ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']) {
+    for (const d of ['02', '04', '06', '08']) rows.push(row({ date: `${m}-${d}`, amount: -500, description: 'שופרסל דיל' }));
+    rows.push(row({ date: `${m}-25`, amount: -100, description: 'שופרסל דיל' }));
+  }
+  const d = ds(rows.filter((r) => r.date <= today), today);
+  const f = computeForecast(d, detectRecurring(d));
+  assert.equal(f.spent, 200000);
+  assert.ok(f.projected >= 200000 + 6000 && f.projected <= 200000 + 15000, `about 100 more, got ${f.projected / 100}`);
+  assert.ok(f.low <= f.projected && f.projected <= f.high);
 });

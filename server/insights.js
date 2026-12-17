@@ -4,7 +4,7 @@ import { CATEGORY_BY_ID } from './categories.js';
 import { monthOf, addMonths, daysBetween, hebMonth, shortDate } from './dates.js';
 import { toILS, fmtILS, fmtApprox, fmtPct } from './money.js';
 import {
-  monthTotals, detectRecurring, computeForecast, upcomingCardRows, upcomingCardChargesTotal,
+  monthTotals, detectRecurring, computeForecast, upcomingCardRows, upcomingCardChargesTotal, topMerchantsOf,
 } from './analytics.js';
 
 const SEVERITY_WEIGHT = { alert: 4000, warning: 3000, info: 2000, good: 1000 };
@@ -33,6 +33,9 @@ function make(o) {
   return {
     id: o.id, type: o.type, severity: o.severity, title: o.title, body: o.body,
     amount: o.amount == null ? null : toILS(o.amount),
+    // The money at stake, in one unit for every kind (what "כדאי לבדוק" is ranked by), and what it is.
+    impact: o.impact == null ? null : toILS(Math.round(o.impact)),
+    impactLabel: o.impactLabel ?? null,
     category: o.category ?? null,
     action: { label: o.label || 'הצג תנועות', filter: o.filter },
   };
@@ -65,6 +68,7 @@ export function computeInsights(ds, month) {
       const map = new Map();
       for (const r of ds.byMonth.get(m) || []) {
         if (r.contrib?.type !== 'expense' || recurringKeys.has(r.merchantKey) || unusualIds.has(r.id)) continue;
+        if (isInstallment(r) && r.instNumber > 1) continue;   // a payment of a plan begun earlier: known, not a new habit
         map.set(r.contrib.category, (map.get(r.contrib.category) || 0) + r.contrib.value);
       }
       return map;
@@ -90,28 +94,54 @@ export function computeInsights(ds, month) {
         drops.push({ cat, amount, avg, gap: -gap });
       }
     }
-    spikes.sort((a, b) => b.gap - a.gap || (a.cat < b.cat ? -1 : 1));
-    for (const s of spikes.slice(0, 2)) {
+    // The test above looks at habits; the numbers quoted are the ones "לאן הלך הכסף" shows beside
+    // this list: the whole category against the plain average of the same three months, in whole
+    // shekels. One "usual" per category on a screen.
+    const shownOf = (m) => monthTotals(ds, m).byCat;
+    const shownCur = shownOf(month);
+    const shownBase = [1, 2, 3].map((i) => shownOf(addMonths(month, -i)));
+    const whole = (a) => Math.round(a / 100) * 100;
+    const shown = (cat) => {
+      const amount = whole(Math.max(0, shownCur.get(cat)?.amount || 0));
+      const avg = whole(shownBase.reduce((t, b) => t + Math.max(0, b.get(cat)?.amount || 0), 0) / 3);
+      return { cat, amount, avg, gap: amount - avg };
+    };
+    const topOf = topMerchantsOf(monthRows);
+    const mainly = (cat) => {
+      const names = (topOf.get(cat) || []).slice(0, 2).map((x) => x.description);
+      return names.length ? ` בעיקר: ${names.join(', ')}.` : '';
+    };
+    // a bill that comes every second month is part of the gap in the month it lands: said plainly
+    const twoMonthly = new Set(recurring.filter((r) => r.cadence === 'bimonthly').map((r) => r.merchantKey));
+    const billOf = (cat) => {
+      const r = monthRows.find((x) => x.contrib?.type === 'expense' && x.contrib.category === cat && twoMonthly.has(x.merchantKey));
+      return r ? ` חלק מההפרש הוא ${r.description}, חיוב שיורד פעם בחודשיים.` : '';
+    };
+    const shownSpikes = spikes.map((s) => shown(s.cat)).filter((s) => s.avg > 0 && s.gap >= A(250))
+      .sort((a, b) => b.gap - a.gap || (a.cat < b.cat ? -1 : 1));
+    for (const s of shownSpikes.slice(0, 2)) {
       const pct = ((s.amount - s.avg) / s.avg) * 100;
       const ratio = s.amount / s.avg;
       const howMuch = ratio >= 2 ? `פי ${Math.round(ratio * 10) / 10}` : `ב-${fmtPct(pct)}`;
       list.push(make({
         id: `cat-spike-${s.cat}`, type: 'categorySpike',
-        severity: s.amount >= s.avg * 2 && s.gap >= A(1000) ? 'alert' : 'warning',
+        severity: 'warning',
         title: `ההוצאה על ${catName(s.cat)} גבוהה ${howMuch} מהרגיל`,
-        body: `הוצאת ${fmtILS(toILS(s.amount))} ${when}, בעוד שבחודש רגיל יוצא לך כ-${fmtApprox(toILS(s.avg))}`
-          + ' (לפי שלושת החודשים הקודמים, בלי חיובים קבועים)'
-          + `${isCurrent ? ' - וזה עוד לפני סוף החודש.' : '.'}`,
-        amount: s.gap, category: s.cat, filter: { category: s.cat, month },
+        body: `הוצאת ${fmtILS(toILS(s.amount))} ${when}, בעוד שבחודש שלם יוצא לך על זה בדרך כלל ${fmtILS(toILS(s.avg))}`
+          + ' (הממוצע של שלושת החודשים הקודמים)'
+          + `${isCurrent ? ' - וזה עוד לפני סוף החודש.' : '.'}${mainly(s.cat)}${billOf(s.cat)}`,
+        amount: s.gap, impact: s.gap, impactLabel: isCurrent ? 'כבר מעל חודש שלם רגיל' : 'מעל הרגיל בקטגוריה', category: s.cat, filter: { category: s.cat, month },
       }));
     }
     drops.sort((a, b) => b.gap - a.gap || (a.cat < b.cat ? -1 : 1));
-    for (const d of drops.slice(0, 1)) {
+    const shownDrops = drops.map((d) => shown(d.cat)).map((s) => ({ ...s, gap: -s.gap })).filter((d) => d.avg > 0 && d.gap >= A(300))
+      .sort((a, b) => b.gap - a.gap || (a.cat < b.cat ? -1 : 1));
+    for (const d of shownDrops.slice(0, 1)) {
       const pct = (d.gap / d.avg) * 100;
       list.push(make({
         id: `cat-drop-${d.cat}`, type: 'categoryDrop', severity: 'good',
         title: `ההוצאה על ${catName(d.cat)} ירדה ב-${fmtPct(pct)}`,
-        body: `הוצאת ${fmtILS(toILS(d.amount))} ${when}, בעוד שבחודש רגיל יוצא לך כ-${fmtApprox(toILS(d.avg))}. חסכת כ-${fmtApprox(toILS(d.gap))}.`,
+        body: `הוצאת ${fmtILS(toILS(d.amount))} ${when}, בעוד שבדרך כלל יוצא לך על זה ${fmtILS(toILS(d.avg))} בחודש. זה ${fmtILS(toILS(d.gap))} פחות.`,
         amount: d.gap, category: d.cat, filter: { category: d.cat, month },
       }));
     }
@@ -130,7 +160,7 @@ export function computeInsights(ds, month) {
       title: `המחיר של ${r.description} עלה מ-${fmtILS(toILS(pc.from))} ל-${fmtILS(toILS(pc.to))}`,
       body: `החיוב הקבוע עלה ב-${fmtILS(toILS(diff))} (${fmtPct((diff / pc.from) * 100)}) מ-${shortDate(pc.date)}. `
         + `זה ${fmtILS(toILS(perYear))} יותר בשנה - כדאי לבדוק אם יש מסלול זול יותר.`,
-      amount: diff, category: r.category, filter: { ids: pc.ids },
+      amount: diff, impact: perYear, impactLabel: 'יותר בשנה', category: r.category, filter: { ids: pc.ids },
     }));
   }
 
@@ -158,7 +188,7 @@ export function computeInsights(ds, month) {
       title: `ייתכן שחויבת פעמיים ${be(a.description)}`,
       body: `שתי עסקאות זהות של ${fmtILS(toILS(-a.amount))} ${same ? `באותו יום (${shortDate(a.date)})` : `ב-${shortDate(a.date)} וב-${shortDate(b.date)}`}. `
         + 'אם זו לא קנייה כפולה מכוונת, כדאי לבדוק מול בית העסק או חברת האשראי.',
-      amount: -a.amount, category: a.category, filter: { ids: [a.id, b.id] },
+      amount: -a.amount, impact: -a.amount, impactLabel: 'אולי חויב פעמיים', category: a.category, filter: { ids: [a.id, b.id] },
     }));
   }
 
@@ -206,7 +236,7 @@ export function computeInsights(ds, month) {
       id: `unusual-${u.r.id}`, type: 'unusualCharge', severity: u.amt >= A(1000) ? 'warning' : 'info',
       title: `חיוב גבוה מהרגיל ${be(u.r.description)}`,
       body: `${body} אם אינך מזהה אותו, כדאי לבדוק.`,
-      amount: u.amt, category: u.r.category, filter: { ids: [u.r.id] },
+      amount: u.amt, impact: u.amt - u.med, impactLabel: u.basis === 'merchant' ? 'מעל הרגיל שם' : 'מעל עסקה רגילה', category: u.r.category, filter: { ids: [u.r.id] },
     }));
   }
 
@@ -258,7 +288,7 @@ export function computeInsights(ds, month) {
       id: `fees-${month}`, type: 'feeCharge', severity: fees >= A(100) ? 'warning' : 'info',
       title: `שילמת ${fmtILS(toILS(fees))} עמלות וריבית ${when}`,
       body: `${yearText}אפשר לבקש מהבנק מסלול עמלות זול יותר או לעבור לפעולות בערוץ הדיגיטלי.`,
-      amount: fees, category: 'fees', filter: { category: 'fees', month },
+      amount: fees, impact: fees, impactLabel: 'עמלות וריבית', category: 'fees', filter: { category: 'fees', month },
     }));
   }
 
@@ -296,7 +326,7 @@ export function computeInsights(ds, month) {
           title: 'חיובי האשראי הקרובים גבוהים מהיתרה בבנק',
           body: `בחשבון הבנק יש ${bank < 0 ? 'מינוס של ' : ''}${fmtILS(toILS(bank))}, וחיובי האשראי שעוד לא ירדו מסתכמים ב-${fmtILS(toILS(upcoming))}. `
             + `חסרים כ-${fmtApprox(toILS(upcoming - bank))} - כדאי לדאוג לכיסוי לפני מועד החיוב.`,
-          amount: upcoming - bank, filter: { ids: ids(rows).slice(0, 500) },
+          amount: upcoming - bank, impact: upcoming - bank, impactLabel: 'חסר', filter: { ids: ids(rows).slice(0, 500) },
         }));
       }
     }
@@ -309,8 +339,8 @@ export function computeInsights(ds, month) {
       const top = subs.slice(0, 3).map((r) => `${r.description} (${fmtILS(toILS(r.yearlyCost))} בשנה)`).join(', ');
       list.push(make({
         id: 'subscriptions', type: 'subscription', severity: 'info',
-        title: `המנויים והחיובים הקבועים (${subs.length}) עולים לך ${fmtILS(toILS(yearly))} בשנה`,
-        body: `כ-${fmtApprox(toILS(monthly))} בחודש. הגדולים: ${top}. כדאי לעבור על הרשימה ולבטל את מה שלא בשימוש.`,
+        title: `מנויים ושירותים: ${subs.length} מתוך ${recurring.length} החיובים הקבועים, ${fmtILS(toILS(yearly))} בשנה`,
+        body: `אלה החיובים הקבועים שאפשר לוותר עליהם או להחליף (בלי דיור, חשבונות הבית ועמלות): כ-${fmtApprox(toILS(monthly))} בחודש. הגדולים: ${top}. כדאי לעבור על הרשימה ולבטל את מה שלא בשימוש.`,
         amount: yearly, category: 'subscriptions', filter: { ids: subs.map((r) => r.lastId) },
       }));
     }

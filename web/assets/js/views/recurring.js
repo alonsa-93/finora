@@ -98,7 +98,7 @@ export function mountRecurring(container) {
         h('span', { class: 'rc-bar', 'aria-hidden': 'true' }, h('span', { style: { width: `${Math.max(1, ((isNum(r.yearlyCost) ? r.yearlyCost : 0) / maxYear) * 100)}%` } }))),
       h('td', { class: 'rc-next' }, r.nextDate ? [h('span', { class: 'rc-date' }, dateLong(r.nextDate), next ? h('span', { class: 'rc-in' }, ` · ${next}`) : null)] : h('span', { class: 'rc-date' }, 'לא ידוע'),
         h('span', { class: 'cell-sub' }, 'אחרון ', dateLong(r.lastDate))),
-      h('td', { class: 'rc-price-cell' }, pc ? priceTag(pc, up) : h('span', { class: 'rc-same' }, r.variable ? 'משתנה לפי צריכה' : 'ללא שינוי בשנה האחרונה')));
+      h('td', { class: 'rc-price-cell' }, pc ? priceTag(pc, up) : h('span', { class: 'rc-same' }, r.variable ? 'סכום משתנה' : 'ללא שינוי בשנה האחרונה')));
     const open = () => go('transactions', { q: r.description });
     tr.addEventListener('dblclick', open);
     tr.addEventListener('keydown', (e) => {

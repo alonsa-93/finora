@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDataset } from '../analytics.js';
-import { computePosition, positionMonths, TIPS } from '../position.js';
+import { computePosition, positionMonths, monthChecks, rankChecks, TIPS } from '../position.js';
 
 const TODAY = '2026-11-20';
 let nextId = 1;
@@ -97,4 +97,70 @@ test('red flags: the card bill well above normal, the bank sliding three months,
   for (const f of p.redFlags) assert.ok(f.tip, `tip for ${f.type}`);
   for (const f of p.redFlags) assert.ok(Array.isArray(f.action.filter.ids) || typeof f.action.filter === 'object');
   assert.ok(Object.keys(TIPS).length >= 13);
+});
+
+test('ledger: the balance, every charge known to leave the bank until one date, what stays; the rows add up', () => {
+  const rows = [];
+  for (let i = 0; i <= 6; i += 1) {
+    const m = `2026-${String(11 - i).padStart(2, '0')}`;
+    // rent straight from the bank on the 1st; a subscription that sits on the card
+    rows.push(row({ date: `${m}-01`, amount: -300000, description: 'שכר דירה', merchantKey: 'שכר דירה', category: 'housing' }));
+    rows.push(row({ accountId: 2, accountType: 'card', date: `${m}-18`, processedDate: `${i ? `2026-${String(12 - i).padStart(2, '0')}` : '2026-12'}-10`, amount: -5000, description: 'NETFLIX', merchantKey: 'netflix', category: 'subscriptions' }));
+  }
+  rows.push(row({ accountId: 2, accountType: 'card', date: '2026-11-12', processedDate: '2026-12-10', amount: -400000, description: 'קנייה', merchantKey: 'קנייה' }));
+  const ds = buildDataset({ rows, accounts, today: TODAY });
+  const L = computePosition(ds).ledger;
+  assert.equal(L.start, 10000);
+  assert.equal(L.until, '2026-12-21', '31 days ahead');
+  assert.deepEqual(L.rows.map((r) => [r.date, r.kind, r.amount]), [['2026-12-01', 'recurring', 3000], ['2026-12-10', 'cardCharge', 4050]],
+    'the rent from the bank, and the card bill as it stands today; the subscription on the card is inside that bill, not a row');
+  assert.equal(L.total, 7050);
+  assert.deepEqual(L.onCards.rows.map((r) => [r.date, r.description, r.amount]), [['2026-12-18', 'NETFLIX', 50]],
+    'the next charge that goes through a card is listed beside the ledger');
+  assert.equal(L.onCards.total, 50, 'and never summed into it');
+  assert.equal(L.rows.reduce((s, r) => s + r.amount, 0), L.total);
+  assert.equal(L.after, L.start - L.total);
+  assert.equal(L.short, 0);
+  assert.equal(L.tip, null);
+
+  // not enough: the shortfall and what to do; never a comforting line
+  rows.push(row({ accountId: 3, accountType: 'card', date: '2026-11-14', processedDate: '2026-12-10', amount: -900000, description: 'טיסה', merchantKey: 'טיסה' }));
+  const S = computePosition(buildDataset({ rows, accounts, today: TODAY })).ledger;
+  assert.equal(S.after, 10000 - 16050);
+  assert.equal(S.short, 6050);
+  assert.equal(S.tip, TIPS.lowBalance);
+  // no bank account: no ledger
+  assert.equal(computePosition(buildDataset({ rows: rows.filter((r) => r.accountType === 'card'), accounts: accounts.slice(1), today: TODAY })).ledger, null);
+});
+
+test('checks: one list; what needs a look first, the biggest money first; the forecast and the shortfall are said elsewhere', () => {
+  const r = rankChecks([
+    { id: 'a', type: 'priceIncrease', severity: 'warning', impact: 60 },
+    { id: 'b', type: 'unusualCharge', severity: 'warning', impact: 900 },
+    { id: 'c', type: 'duplicateCharge', severity: 'alert', impact: 186 },
+    { id: 'd', type: 'subscriptions', severity: 'info', impact: null },
+    { id: 'e', type: 'forecast', severity: 'warning', impact: 5000 },
+    { id: 'f', type: 'lowBalance', severity: 'alert', impact: 300 },
+    { id: 'g', type: 'newMerchant', severity: 'warning' },
+  ]);
+  assert.deepEqual(r.main.map((i) => i.id), ['b', 'c', 'a', 'g']);
+  assert.deepEqual(r.more.map((i) => i.id), ['d']);
+
+  const rows = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const m = `2026-${String(11 - i).padStart(2, '0')}`;
+    rows.push(row({ accountId: 2, accountType: 'card', date: `${m}-02`, processedDate: `${m}-10`, amount: -200000 }));
+  }
+  rows.push(row({ accountId: 2, accountType: 'card', date: '2026-11-02', processedDate: '2026-11-10', amount: -600000 }));
+  rows.push(row({ accountId: 2, accountType: 'card', date: '2026-11-15', processedDate: '2026-12-10', amount: -1500000 }));
+  const ds = buildDataset({ rows, accounts, today: TODAY });
+  const p = computePosition(ds);
+  assert.deepEqual(p.checks, monthChecks(ds, '2026-11'), 'the running month: the same list the position carries');
+  assert.deepEqual(p.checks, monthChecks(ds), 'and it is the default');
+  const card = p.checks.main.find((i) => i.type === 'cardAboveNormal');
+  assert.ok(card && card.impact > 0 && card.impactLabel && card.tip, 'money at stake, its label and what to do');
+  assert.ok(![...p.checks.main, ...p.checks.more].some((i) => i.type === 'lowBalance' || i.type === 'forecast'));
+  const past = monthChecks(ds, '2026-10');
+  assert.ok(Array.isArray(past.main) && Array.isArray(past.more));
+  assert.ok(![...past.main, ...past.more].some((i) => i.type === 'cardAboveNormal'), 'a month that ended has no "as of today" flags');
 });

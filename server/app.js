@@ -28,7 +28,7 @@ import {
 import { startSync, syncStatus, connectionBusy, dropQueued } from './sync.js';
 import { removeConnectionProfile } from './browser.js';
 import { PRESETS, resolvePeriod, computePeriodSummary, parseMonthsList } from './period.js';
-import { computePosition } from './position.js';
+import { computePosition, monthChecks } from './position.js';
 import { log, securityEvent } from './log.js';
 import { bootstrapPage } from './session.js';
 import { LENSES, SCOPES, ACCOUNT_SCOPES, TRANSFER_KINDS } from './business.js';
@@ -591,6 +591,12 @@ export function createApp({ onWipe = null, onSession = null } = {}) {
     const months = qMonths(req);
     if (months && months.length > 36) throw BAD('אפשר לבחור עד 36 חודשים.');
     res.json(computePosition(loadDataset(activeDb(), today, qLens(req)), { months }));
+  });
+
+  // "כדאי לבדוק" of one month: what needs a look, the biggest money first, then the rest.
+  api.get('/checks', (req, res) => {
+    const today = todayISO();
+    res.json(monthChecks(loadDataset(activeDb(), today, qLens(req)), qMonth(req) || monthOf(today)));
   });
 
   api.get('/insights', (req, res) => {

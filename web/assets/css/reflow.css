@@ -36,3 +36,20 @@
   .an-bm { grid-template-columns: 90px minmax(0, 1fr) auto; }
   .hero-figure { font-size: clamp(40px, 13vw, 64px); }
 }
+@media (max-width: 760px) {
+  /* the category tables keep the name, the amount and the comparison; the bar and the small chart go */
+  .cat-panel .bar-cell, .an-cat-table .an-spark-cell { display: none; }
+  .cat-panel .cat-cell { min-width: 0; }
+  .cat-panel .grid-table td, .cat-panel .grid-table th { padding-inline: 6px; }
+  .cat-table .delta-avg { white-space: normal; }
+  /* the ledger: long names wrap instead of being cut */
+  .led-n, .led-kind { white-space: normal; }
+  .led-start { flex-wrap: wrap; }
+}
+@media (max-width: 760px) { .an-cat-table .an-avg-cell, .an-cat-table th:nth-child(3), .an-cat-table tfoot td:nth-child(3) { display: none; } }
+/* stacked: the month, then the bank ledger, then what to check */
+@media (max-width: 1000px) {
+  .ov-main { display: contents; }
+  .ov-top > .led, .ov-top > .panel:not(.pos-flags) { order: 2; }
+  .ov-main > .pos-flags { order: 3; }
+}

@@ -27,7 +27,7 @@ function qs(params = {}) {
 // screen can forget it; the server ignores it while business mode is off.
 let LENS = 'all';
 export const setLens = (l) => { LENS = ['all', 'business', 'private'].includes(l) ? l : 'all'; };
-const LENS_PATHS = new Set(['/transactions', '/summary', '/insights', '/position', '/recurring', '/annual',
+const LENS_PATHS = new Set(['/transactions', '/summary', '/insights', '/checks', '/position', '/recurring', '/annual',
   '/annual/insights', '/price-trends', '/chat']);
 
 // The per-launch API token, sent in X-Finora on every /api call next to the cookie (the cookie
@@ -119,6 +119,7 @@ export const api = {
   // summary(month) or summary({ period } | { months: 'YYYY-MM,…' } | { from, to })
   summary: (q, o = {}) => request('GET', '/summary', { ...o, query: q && typeof q === 'object' ? q : { month: q } }),
   insights: (month, o = {}) => request('GET', '/insights', { ...o, query: { month } }),
+  checks: (month, o = {}) => request('GET', '/checks', { ...o, query: { month } }),
   position: (months, o = {}) => request('GET', '/position', { ...o, query: months && months.length ? { months: months.join(',') } : {} }),
   recurring: (o) => request('GET', '/recurring', o),
   annual: (end, o = {}) => request('GET', '/annual', { ...o, query: { end } }),

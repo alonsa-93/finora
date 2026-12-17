@@ -180,8 +180,10 @@ export function monthlyChart({ monthly = [], selected, onPick, height = 190 }) {
   if (sel < 0) sel = n - 1;
   const label = (i) => {
     const m = monthly[i];
-    const net = (m.income ?? 0) - (m.expenses ?? 0);
-    return `${monthLabel(m.month)} · הכנסות ${moneyText(m.income)} · הוצאות ${moneyText(m.expenses)} · ${net >= 0 ? 'נשאר' : 'חסר'} ${moneyText(Math.abs(net))}`;
+    const inc = Math.round(m.income ?? 0);
+    const exp = Math.round(m.expenses ?? 0);
+    const part = m.partial ? ` (חלק מהחודש: ${dateLong(m.from)} עד ${dateLong(m.to)})` : '';
+    return `${monthLabel(m.month)}${part} · הכנסות ${moneyText(inc)} · הוצאות ${moneyText(exp)} · ${inc - exp >= 0 ? 'נשאר' : 'חסר'} ${moneyText(Math.abs(inc - exp))}`;
   };
   const maxVal = Math.max(1, ...monthly.map((m) => Math.max(m.income || 0, m.expenses || 0)));
   let svg;
@@ -291,7 +293,7 @@ export function trendChart({ monthly = [], trends = {}, height = 230, onPick }) 
     });
     // trend lines across the covered months, labelled at the newest end (left)
     const first = covered[0], last = covered[covered.length - 1];
-    const lines = [['income', 'tl-in', 'מגמת הכנסות'], ['expenses', 'tl-out', 'מגמת הוצאות']];
+    const lines = [['income', 'tl-in', 'כיוון ההכנסות'], ['expenses', 'tl-out', 'כיוון ההוצאות']];
     const ends = [];
     for (const [k, cls, text] of lines) {
       const t = trends[k];
@@ -339,7 +341,7 @@ export function trendChart({ monthly = [], trends = {}, height = 230, onPick }) 
         h('td', { class: 'end' }, h('bdi', { class: 'num' }, moneyText(m.expenses, { decimals: 0 }))),
         h('td', { class: 'end' }, h('bdi', { class: 'num' }, moneyText((m.income || 0) - (m.expenses || 0), { sign: 'negative', decimals: 0 }))),
       ] : h('td', { colspan: '3', class: 'end' }, 'אין נתונים מלאים')))),
-    h('tfoot', null, [['income', 'מגמת הכנסות'], ['expenses', 'מגמת הוצאות']].filter(([k]) => trends[k]).map(([k, t]) => h('tr', null,
+    h('tfoot', null, [['income', 'כיוון ההכנסות'], ['expenses', 'כיוון ההוצאות']].filter(([k]) => trends[k]).map(([k, t]) => h('tr', null,
       h('th', { scope: 'row' }, t),
       h('td', { colspan: '3', class: 'end' }, `${trends[k].label}: `, h('bdi', { class: 'num' }, `${trends[k].slopePerMonth >= 0 ? '+' : '−'}${moneyText(Math.abs(trends[k].slopePerMonth), { decimals: 0 })}`), ' בחודש, ',
         'מ-', h('bdi', { class: 'num' }, moneyText(trends[k].start, { decimals: 0 })), ' ל-', h('bdi', { class: 'num' }, moneyText(trends[k].end, { decimals: 0 })))))));

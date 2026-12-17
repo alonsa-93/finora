@@ -10,7 +10,7 @@
 import { CATEGORY_BY_ID } from './categories.js';
 import { monthOf, addMonths, daysBetween, addMonthsToDate, hebMonth } from './dates.js';
 import { toILS, fmtILS, fmtApprox, fmtPct } from './money.js';
-import { monthTotals, detectRecurring, installmentSeries, isInstallment } from './analytics.js';
+import { monthTotals, detectRecurring, installmentSeries, isInstallment, topMerchantsOf } from './analytics.js';
 import {
   trend, compareFirstLast, coefficientOfVariation, robustOutliers, median, pctChange, MIN_TREND_MONTHS,
 } from './stats.js';
@@ -20,6 +20,26 @@ import { be } from './insights.js';
 const A = (ils) => Math.round(ils * 100);
 const catName = (id) => CATEGORY_BY_ID.get(id)?.name || id;
 const sum = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
+
+/** Which merchants moved a total between two sets of rows (agorot), the biggest change first. */
+function movers(nowRows, prevRows, pick) {
+  const m = new Map();
+  const add = (rows, k) => {
+    for (const r of rows) {
+      const v = pick(r);
+      if (v == null) continue;
+      const g = m.get(r.merchantKey) || { description: r.description, total: 0, prevTotal: 0 };
+      g[k] += v;
+      if (k === 'total') g.description = r.description;
+      m.set(r.merchantKey, g);
+    }
+  };
+  add(prevRows, 'prevTotal');
+  add(nowRows, 'total');
+  return [...m.entries()].map(([key, g]) => ({ key, ...g, diff: g.total - g.prevTotal }))
+    .filter((g) => g.diff !== 0)
+    .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff) || (a.key < b.key ? -1 : 1));
+}
 
 /** Thresholds for category growers / shrinkers (monthly averages, first vs last 3 months). */
 export const CATEGORY_RULES = { minMonthlyDiff: A(100), minPct: 20, minYearTotal: A(1200) };
@@ -96,6 +116,7 @@ export function computeAnnual(ds, end) {
     }
     habitByMonth.set(s.month, map);
   }
+  const topOfCat = topMerchantsOf(cov.flatMap((s) => ds.byMonth.get(s.month) || []));
   for (const cat of catIds) {
     const values = series.map((s) => (s.covered ? Math.max(0, s.byCat.get(cat)?.amount || 0) : null));
     const habit = series.map((s) => (s.covered ? Math.max(0, habitByMonth.get(s.month).get(cat) || 0) : null));
@@ -110,9 +131,37 @@ export function computeAnnual(ds, end) {
       quarters: compareFirstLast(habit),
       trend: trend(habit),
       prevTotal, yoyPct: prevTotal != null ? pctChange(total, prevTotal) : null,
+      top: topOfCat.get(cat) || [],
     });
   }
   categories.sort((a, b) => b.total - a.total || (a.category < b.category ? -1 : 1));
+
+  // ---- what changed against the year before, in money -----------------------------------------
+  // Every category of either year (one that disappeared counts too), so the rows add up to the
+  // change in the year's expenses. Biggest change first.
+  let changes = null;
+  if (previous) {
+    const prevOf = new Map();
+    for (const s of prevSeries) for (const [cat, c] of s.byCat) prevOf.set(cat, (prevOf.get(cat) || 0) + Math.max(0, c.amount));
+    const nowOf = new Map(categories.map((c) => [c.category, c.total]));
+    // The "why" of every row: the merchants (or income sources) that moved it, in its own direction.
+    const nowRows = cov.flatMap((s) => ds.byMonth.get(s.month) || []);
+    const prevRows = prevCov.flatMap((s) => ds.byMonth.get(s.month) || []);
+    const sameWay = (list, diff, n) => list.filter((g) => Math.sign(g.diff) === Math.sign(diff)).slice(0, n)
+      .map(({ description, total, prevTotal, diff: d }) => ({ description, total, prevTotal, diff: d }));
+    const rows = [...new Set([...prevOf.keys(), ...nowOf.keys()])]
+      .map((cat) => ({ category: cat, total: nowOf.get(cat) || 0, prevTotal: prevOf.get(cat) || 0 }))
+      .map((r) => ({ ...r, diff: r.total - r.prevTotal }))
+      .filter((r) => r.total > 0 || r.prevTotal > 0)
+      .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff) || (a.category < b.category ? -1 : 1))
+      .map((r) => ({ ...r, movers: sameWay(movers(nowRows, prevRows, (x) => (x.contrib?.type === 'expense' && x.contrib.category === r.category ? x.contrib.value : null)), r.diff, 2) }));
+    const incomeDiff = totals.income - previous.income;
+    changes = {
+      income: incomeDiff, expenses: totals.expenses - previous.expenses, net: totals.net - previous.net,
+      incomeSources: sameWay(movers(nowRows, prevRows, (x) => (x.contrib?.type === 'income' ? x.contrib.value : null)), incomeDiff, 3),
+      categories: rows,
+    };
+  }
   const R = CATEGORY_RULES;
   const growers = categories.filter((c) => c.quarters && c.trend && c.total >= R.minYearTotal
     && c.quarters.diff >= R.minMonthlyDiff && c.quarters.pct >= R.minPct && c.trend.direction === 'up')
@@ -217,7 +266,7 @@ export function computeAnnual(ds, end) {
   return {
     end, start, months, from: `${start}-01`, to: monthEndDate(end),
     coverage: { months: cov.length, firstDataMonth: ds.firstFullMonth, historyMonths, previousMonths: prevCov.length },
-    totals, previous, change, series, trends, categories, growers, shrinkers, extremes, fixed, instalments, incomeStability,
+    totals, previous, change, changes, series, trends, categories, growers, shrinkers, extremes, fixed, instalments, incomeStability,
     availableEnds, prices,
   };
 }
@@ -243,7 +292,7 @@ export function annualOutput(a) {
     category: c.category, name: meta(c.category).name, color: meta(c.category).color,
     total: I(c.total), share: r1(c.share), count: c.count, avgMonthly: I(c.avgMonthly),
     monthly: c.values.map(I), quarters: quartersOut(c.quarters), trend: trendOut(c.trend),
-    prevTotal: I(c.prevTotal), yoyPct: c.yoyPct,
+    prevTotal: I(c.prevTotal), yoyPct: c.yoyPct, top: c.top,
   });
   const extremeOut = (e) => ({
     month: e.month, expenses: I(e.expenses), income: I(e.income),
@@ -254,6 +303,15 @@ export function annualOutput(a) {
     coverage: a.coverage,
     totals: totalsOut(a.totals), previous: totalsOut(a.previous),
     change: a.change ? { expensesPct: a.change.expensesPct, incomePct: a.change.incomePct, netDiff: I(a.change.netDiff), savingsRatePts: a.change.savingsRatePts } : null,
+    changes: a.changes ? {
+      income: I(a.changes.income), expenses: I(a.changes.expenses), net: I(a.changes.net),
+      categories: a.changes.categories.map((r) => ({
+        category: r.category, name: meta(r.category).name, color: meta(r.category).color,
+        total: I(r.total), prevTotal: I(r.prevTotal), diff: I(r.diff),
+        movers: r.movers.map((g) => ({ description: g.description, total: I(g.total), prevTotal: I(g.prevTotal), diff: I(g.diff) })),
+      })),
+      incomeSources: a.changes.incomeSources.map((g) => ({ description: g.description, total: I(g.total), prevTotal: I(g.prevTotal), diff: I(g.diff) })),
+    } : null,
     monthly: a.series.map((s) => ({ month: s.month, covered: s.covered, income: I(s.income), expenses: I(s.expenses), net: I(s.net), savingsRate: r1(s.savingsRate) })),
     trends: {
       income: trendOut(a.trends.income), expenses: trendOut(a.trends.expenses), net: trendOut(a.trends.net),
@@ -307,6 +365,8 @@ function make(o) {
   return {
     id: o.id, type: o.type, severity: o.severity, title: o.title, body: o.body,
     amount: o.amount == null ? null : toILS(Math.round(o.amount)), category: o.category ?? null,
+    // the money involved, in shekels per year where it is a pace (what the screen ranks by), and what it is
+    impact: o.impact == null ? null : toILS(Math.round(Math.abs(o.impact))), impactLabel: o.impactLabel ?? null,
     action: { label: o.label || 'הצג תנועות', filter: o.filter },
   };
 }
@@ -412,9 +472,9 @@ export function computeAnnualInsights(a) {
         out.push(make({
           id: `year-income-${a.end}`, type: 'yearIncome', severity: diff > 0 ? 'good' : 'warning',
           title: `ההכנסה החודשית ${diff > 0 ? 'עלתה' : 'ירדה'} מכ-${fmtApprox(toILS(st.firstMedian))} לכ-${fmtApprox(toILS(st.lastMedian))}`,
-          body: `${plusPct(pct)} בין שלושת החודשים הראשונים של התקופה לשלושת האחרונים (חציון, כך שמענק חד-פעמי לא משנה את התמונה). `
-            + `בקצב הנוכחי זה כ-${fmtApprox(toILS(Math.abs(diff) * 12))} ${diff > 0 ? 'יותר' : 'פחות'} בשנה.`,
-          amount: diff, category: 'salary', filter: { ...range, category: 'salary' },
+          body: `${plusPct(pct)} בין שלושת החודשים הראשונים של התקופה לשלושת האחרונים (לפי החודש האמצעי מכל שלושה, כך שמענק חד-פעמי לא משנה את התמונה). `
+            + `אם זה יימשך, זה כ-${fmtApprox(toILS(Math.abs(diff) * 12))} ${diff > 0 ? 'יותר' : 'פחות'} בשנה.`,
+          amount: diff, impact: diff * 12, impactLabel: diff > 0 ? 'יותר בשנה, אם זה יימשך' : 'פחות בשנה, אם זה יימשך', category: 'salary', filter: { ...range, category: 'salary' },
         }));
       }
     }
@@ -429,18 +489,23 @@ export function computeAnnualInsights(a) {
     const cats = [...new Set(ups.map((x) => CAT_PHRASE[x.category]).filter(Boolean))].slice(0, 2);
     const downText = downs.length
       ? ` מנגד, ${downs[0].description} הוזל ${mi(fmtILS(toILS(downs[0].from)))} ל-${fmtILS(toILS(downs[0].to))}, חיסכון של ${fmtILS(toILS(-downs[0].yearly))} בשנה.` : '';
+    // The headline is what the fixed charges cost more after the ones that got cheaper: one figure.
+    const netUp = Math.max(0, pc.increasesYearly - Math.max(0, pc.decreasesYearly));
+    const offset = downs.length && netUp !== pc.increasesYearly;
     out.push(make({
-      id: `fixed-up-${a.end}`, type: 'fixedCostsChange', severity: pc.increasesYearly >= A(300) ? 'warning' : 'info',
-      title: `החשבונות הקבועים התייקרו ב-${fmtILS(toILS(pc.increasesYearly))} בשנה${cats.length ? `, בעיקר ${joinHe(cats)}` : ''}`,
-      body: `${ups.length === 1 ? 'ההתייקרות' : 'רוב ההתייקרות'}: ${ups.slice(0, 3).map(moveText).join('; ')}.${downText} כדאי לבדוק אם יש מסלול זול יותר.`,
-      amount: pc.increasesYearly, filter: idsFilter(a.prices.increases.filter((x) => x.kind === 'recurring').flatMap((x) => x.ids)),
+      id: `fixed-up-${a.end}`, type: 'fixedCostsChange', severity: netUp >= A(300) ? 'warning' : 'info',
+      title: offset
+        ? `החיובים הקבועים עולים ${fmtILS(toILS(netUp))} יותר בשנה, אחרי הוזלה אחת`
+        : `החשבונות הקבועים התייקרו ב-${fmtILS(toILS(pc.increasesYearly))} בשנה${cats.length ? `, בעיקר ${joinHe(cats)}` : ''}`,
+      body: `${offset ? `התייקרו ב-${fmtILS(toILS(pc.increasesYearly))} בשנה` : (ups.length === 1 ? 'ההתייקרות' : 'רוב ההתייקרות')}: ${ups.slice(0, 3).map(moveText).join('; ')}.${downText} כדאי לבדוק אם יש מסלול זול יותר.`,
+      amount: netUp, impact: netUp, impactLabel: 'יותר בשנה', filter: idsFilter(a.prices.increases.filter((x) => x.kind === 'recurring').flatMap((x) => x.ids)),
     }));
   } else if (pc.decreasesYearly >= A(100)) {
     out.push(make({
       id: `fixed-down-${a.end}`, type: 'fixedCostsChange', severity: 'good',
       title: `חיובים קבועים הוזלו: ${fmtILS(toILS(pc.decreasesYearly))} פחות בשנה`,
       body: `${downs.slice(0, 3).map(moveText).join('; ')}.`,
-      amount: -pc.decreasesYearly, filter: idsFilter(a.prices.decreases.filter((x) => x.kind === 'recurring').flatMap((x) => x.ids)),
+      amount: -pc.decreasesYearly, impact: pc.decreasesYearly, impactLabel: 'פחות בשנה', filter: idsFilter(a.prices.decreases.filter((x) => x.kind === 'recurring').flatMap((x) => x.ids)),
     }));
   }
 
@@ -453,14 +518,16 @@ export function computeAnnualInsights(a) {
     const f = m.frequency;
     const up = t.direction === 'up';
     const visits = f.direction === 'flat' ? 'בלי שינוי במספר הביקורים'
-      : f.direction === 'up' ? 'ובנוסף אתה קונה שם יותר פעמים' : 'למרות שאתה קונה שם פחות פעמים';
+      : f.direction === 'up' ? 'וגם מספר הקניות שם עלה' : 'למרות שמספר הקניות שם ירד';
     out.push(make({
       id: `ticket-${m.key.replace(/\s+/g, '-')}-${a.end}`, type: 'merchantTicket', severity: up ? (m.split.ticket >= A(1000) ? 'warning' : 'info') : 'good',
       title: `הקנייה הממוצעת ${be(m.description)} ${up ? 'עלתה' : 'ירדה'} מ-${fmtILS(toILS(t.from))} ל-${fmtILS(toILS(t.to))} (${plusPct(t.pct)}) ${visits}`,
-      body: `שלושת החודשים הראשונים של התקופה מול שלושת האחרונים: ${f.from.toFixed(1)} מול ${f.to.toFixed(1)} ביקורים בחודש. `
+      body: (f.direction === 'flat'
+        ? `שלושת החודשים הראשונים של התקופה מול שלושת האחרונים: אותו מספר ביקורים, כ-${Math.round(f.to)} בחודש. `
+        : `שלושת החודשים הראשונים של התקופה מול שלושת האחרונים: ${Math.round(f.from * 10) / 10} מול ${Math.round(f.to * 10) / 10} ביקורים בחודש. `)
         + 'אנחנו רואים רק את סכום הקבלה ולא את מחירי המוצרים, כך שייתכן שגם הסל השתנה. '
-        + `בקצב הנוכחי ההפרש בסכום הקנייה הוא כ-${fmtApprox(toILS(Math.abs(m.split.ticket)))} ${up ? 'יותר' : 'פחות'} בשנה.`,
-      amount: m.split.ticket, category: m.category, filter: idsFilter(m.ids),
+        + `אם זה יימשך, ההפרש בסכום הקנייה הוא כ-${fmtApprox(toILS(Math.abs(m.split.ticket)))} ${up ? 'יותר' : 'פחות'} בשנה.`,
+      amount: m.split.ticket, impact: m.split.ticket, impactLabel: up ? 'יותר בשנה, אם זה יימשך' : 'פחות בשנה, אם זה יימשך', category: m.category, filter: idsFilter(m.ids),
     }));
   }
 
@@ -471,7 +538,7 @@ export function computeAnnualInsights(a) {
         id: `cat-trend-up-${c.category}-${a.end}`, type: 'categoryTrendUp', severity: 'warning',
         title: `ההוצאה על ${catName(c.category)} עולה בהדרגה: מכ-${fmtApprox(toILS(c.quarters.first))} לכ-${fmtApprox(toILS(c.quarters.last))} בחודש`,
         body: `${plusPct(c.quarters.pct)} בשלושת החודשים האחרונים לעומת שלושת הראשונים של התקופה, וקו המגמה של כל החודשים מראה את אותו כיוון. סך הכול בתקופה: ${fmtILS(toILS(c.total))}.`,
-        amount: c.quarters.diff, category: c.category, filter: { ...range, category: c.category },
+        amount: c.quarters.diff, impact: c.quarters.diff * 12, impactLabel: 'יותר בשנה, בקצב הזה', category: c.category, filter: { ...range, category: c.category },
       }));
     }
 
@@ -484,7 +551,7 @@ export function computeAnnualInsights(a) {
         title: `${hebMonth(top.month)} היה החודש היקר בתקופה: ${fmtILS(toILS(top.expenses))}`,
         body: `בחודש רגיל יוצא כ-${fmtApprox(toILS(a.extremes.median))}.`
           + (d ? ` רוב ההפרש ${CAT_PHRASE[d.category] || `בקטגוריית ${catName(d.category)}`}: ${fmtILS(toILS(d.amount))}, לעומת כ-${fmtApprox(toILS(d.avg))} בחודש ממוצע.` : ''),
-        amount: top.expenses - a.extremes.median, filter: { month: top.month },
+        amount: top.expenses - a.extremes.median, impact: top.expenses - a.extremes.median, impactLabel: 'מעל חודש רגיל', filter: { month: top.month },
       }));
     }
 
@@ -498,7 +565,7 @@ export function computeAnnualInsights(a) {
         title: `ב${hebMonth(u.month)} ההכנסה הייתה ${high ? 'גבוהה' : 'נמוכה'} מהרגיל: ${fmtILS(toILS(u.income))}`,
         body: `בחודש רגיל נכנסים כ-${fmtApprox(toILS(a.incomeStability.median))}. `
           + (high ? 'אם זה מענק, בונוס או החזר חד-פעמי, כדאי לא לבנות עליו בתקציב החודשי.' : 'כדאי לבדוק שלא חסרה משכורת או תשלום.'),
-        amount: u.diff, category: 'salary', filter: { month: u.month, category: 'salary' },
+        amount: u.diff, impact: u.diff, impactLabel: high ? 'מעל הרגיל' : 'מתחת לרגיל', category: 'salary', filter: { month: u.month, category: 'salary' },
       }));
     } else if (unusual.length > 1) {
       out.push(make({
@@ -517,9 +584,9 @@ export function computeAnnualInsights(a) {
     const more = freq.frequency.direction === 'up';
     out.push(make({
       id: `freq-${freq.key.replace(/\s+/g, '-')}-${a.end}`, type: 'merchantFrequency', severity: more ? 'info' : 'good',
-      title: `אתה קונה ${be(freq.description)} ${more ? 'יותר' : 'פחות'} פעמים: מ-${freq.frequency.from.toFixed(1)} ל-${freq.frequency.to.toFixed(1)} ביקורים בחודש`,
+      title: `${more ? 'יותר' : 'פחות'} קניות ${be(freq.description)}: מ-${freq.frequency.from.toFixed(1)} ל-${freq.frequency.to.toFixed(1)} בחודש`,
       body: `הקנייה הממוצעת כמעט לא השתנתה (${fmtILS(toILS(freq.ticket.from))} מול ${fmtILS(toILS(freq.ticket.to))}), אז השינוי בהוצאה שם בא ממספר הביקורים: כ-${fmtApprox(toILS(Math.abs(freq.split.frequency)))} ${more ? 'יותר' : 'פחות'} בשנה.`,
-      amount: freq.split.frequency, category: freq.category, filter: idsFilter(freq.ids),
+      amount: freq.split.frequency, impact: freq.split.frequency, impactLabel: more ? 'יותר בשנה' : 'פחות בשנה', category: freq.category, filter: idsFilter(freq.ids),
     }));
   }
 
@@ -529,7 +596,7 @@ export function computeAnnualInsights(a) {
         id: `cat-trend-down-${c.category}-${a.end}`, type: 'categoryTrendDown', severity: 'good',
         title: `ההוצאה על ${catName(c.category)} יורדת: מכ-${fmtApprox(toILS(c.quarters.first))} לכ-${fmtApprox(toILS(c.quarters.last))} בחודש`,
         body: `${plusPct(c.quarters.pct)} בשלושת החודשים האחרונים לעומת שלושת הראשונים של התקופה, וקו המגמה של כל החודשים מראה את אותו כיוון. חיסכון של כ-${fmtApprox(toILS(-c.quarters.diff * 12))} בשנה בקצב הנוכחי.`,
-        amount: -c.quarters.diff, category: c.category, filter: { ...range, category: c.category },
+        amount: -c.quarters.diff, impact: c.quarters.diff * 12, impactLabel: 'פחות בשנה, בקצב הזה', category: c.category, filter: { ...range, category: c.category },
       }));
     }
   }
@@ -543,7 +610,7 @@ export function computeAnnualInsights(a) {
       title: `נשארו עוד ${fmtILS(toILS(ins.remainingAmount))} לשלם בתשלומים`,
       body: `${ins.count === 1 ? 'עסקה אחת פתוחה' : `${ins.count} עסקאות פתוחות`}, כ-${fmtApprox(toILS(ins.monthlyNow))} בחודש. `
         + `${last ? `התשלום האחרון צפוי ב${last}. ` : ''}זה כבר מחויב, גם אם עוד לא ירד מהחשבון.`,
-      amount: ins.remainingAmount, filter: idsFilter(ins.plans.flatMap((p) => p.ids)),
+      amount: ins.remainingAmount, impact: ins.remainingAmount, impactLabel: 'נשאר לשלם', filter: idsFilter(ins.plans.flatMap((p) => p.ids)),
     }));
   }
 

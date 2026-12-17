@@ -212,3 +212,50 @@
 .an-mf-link:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 3px; border-radius: 6px; }
 .an-mf-empty { margin-top: 12px; }
 @media (max-width: 900px) { .an-mfacts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------- "מה השתנה לעומת השנה הקודמת": one row per change, the shekels at the end of each row ---------- */
+.an-chg-lead { margin: 0 0 4px; font-size: var(--t-md); color: var(--ink); line-height: 1.5; }
+.an-chg-lead strong { font-weight: 700; }
+.an-chg .panel-head .sub { color: var(--ink-3); font-size: var(--t-xs); }
+.an-chg-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(170px, auto) minmax(90px, 1fr) minmax(120px, auto); column-gap: 16px; row-gap: 2px; }
+.an-chg-li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.an-chg-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 44px; padding: 6px 10px; text-align: start; }
+.an-chg-name { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px; min-width: 0; }
+.an-chg-name > .an-chg-n:first-child, .an-chg-name > .an-chg-n:only-child { grid-column: 1 / -1; }
+.an-chg-n { font-size: var(--t-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-chg-sub { grid-column: 2; font-size: var(--t-xs); color: var(--ink-3); line-height: 1.45; }
+.an-chg-from { font-size: var(--t-xs); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.an-chg-arrow { color: var(--ink-3); }
+.an-chg-bar { display: block; height: 8px; border-radius: var(--r-pill); background: var(--track); overflow: hidden; }
+.an-chg-bar span { display: block; height: 100%; border-radius: inherit; }
+.an-chg-bar .bad { background: var(--alert); }
+.an-chg-bar .good { background: var(--good); }
+.an-chg-diff { font-size: var(--t-sm); font-weight: 700; white-space: nowrap; text-align: end; color: var(--ink-2); }
+.an-chg-diff.bad { color: var(--alert); }
+.an-chg-diff.good { color: var(--good); }
+.an-chg-li.rest .an-chg-n { color: var(--ink-2); font-weight: 400; }
+.an-chg-li.total .an-chg-row { border-top: 2px solid var(--rule-strong); border-radius: 0; margin-top: 4px; }
+.an-chg-li.total .an-chg-n { font-weight: 700; }
+.an-chg-li.total .an-chg-bar { visibility: hidden; }
+@media (max-width: 900px) {
+  .an-chg-list { grid-template-columns: minmax(0, 1fr) auto; }
+  .an-chg-from, .an-chg-bar { display: none; }
+}
+
+/* the year's table: category / in the year / per month / the months */
+.an-cat-table .an-avg-cell { font-weight: 500; color: var(--ink-2); }
+.an-hero .hero-note { max-width: 60ch; }
+.an-mf-range { font-size: var(--t-md); }
+.an-mfacts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* committed ahead: two figures, the instalment plans one click away */
+.an-commit .an-figs { margin-bottom: 0; }
+.an-commit .an-fig { flex: 1 1 260px; }
+.an-plans-more, .an-few, .an-how { margin-top: 10px; }
+.an-plans-more summary, .an-few summary, .an-how summary { cursor: pointer; font-size: var(--t-sm); color: var(--coral); font-weight: 500; padding: 6px 0; width: fit-content; }
+.an-plans-more summary:focus-visible, .an-few summary:focus-visible, .an-how summary:focus-visible { outline: var(--focus-w) solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.an-how { margin: 0 4px; }
+.an-how .an-explain { margin: 6px 0 0; }
+@media (forced-colors: active) { .an-chg-bar { border: 1px solid CanvasText; } .an-chg-bar span { forced-color-adjust: none; background: Highlight; } }
+.an-vs-cell { white-space: nowrap; }
+.an-cat-table th.an-vs-cell { font-weight: 500; }

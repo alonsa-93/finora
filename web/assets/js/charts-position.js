@@ -173,12 +173,13 @@ export function cardBillChart({ months = [], cards = [], average = null, height 
   let sel = n - 1;
   const say = (i) => {
     const m = months[i];
-    const diff = isNum(average) && average > 0 && m.total > 0 ? m.total - average : null;
+    // A month that is still running is never weighed against whole months.
+    const diff = m.complete && isNum(average) && average > 0 && m.total > 0 ? m.total - average : null;
     const main = h('div', { class: 'cro-main' },
-      h('span', { class: 'cro-month' }, `${monthLabel(m.month)}${m.complete ? '' : ' (עד עכשיו)'}`),
+      h('span', { class: 'cro-month' }, `${monthLabel(m.month)}${m.complete ? '' : ' · החיוב של החודש הזה'}`),
       h('bdi', { class: 'num cro-total' }, moneyText(m.total, { decimals: 0 })),
       diff != null ? h('span', { class: `cro-vs ${diff > 0 ? 'up' : 'down'}` },
-        `${moneyText(Math.abs(diff), { decimals: 0 })} ${diff > 0 ? 'יותר' : 'פחות'} מחודש רגיל`) : null);
+        `${moneyText(Math.abs(diff), { decimals: 0 })} ${diff > 0 ? 'יותר' : 'פחות'} מהממוצע`) : null);
     const parts = cards.length > 1 ? h('ul', { class: 'cro-parts', 'aria-label': 'לפי כרטיס' },
       cards.map((c, ci) => ({ c, ci, v: amountOf(m, c.id) })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v)
         .map((x) => h('li', null, h('span', { class: `cro-key c${x.ci % 4}`, 'aria-hidden': 'true' }),
@@ -221,7 +222,7 @@ export function cardBillChart({ months = [], cards = [], average = null, height 
     setSel();
     const next = s('svg', {
       width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: '0', role: 'img', direction: 'ltr',
-      'aria-label': 'חיוב האשראי בכל חודש לפי כרטיס, עם קו של חודש רגיל. חיצים עוברים בין חודשים.',
+      'aria-label': 'חיוב האשראי בכל חודש לפי כרטיס, עם קו הממוצע של ששת החודשים האחרונים. חיצים עוברים בין חודשים.',
     }, g);
     const idxAt = (e) => { const r = next.getBoundingClientRect(); return Math.min(n - 1, Math.max(0, Math.floor((W - pad.start - (e.clientX - r.left)) / slot))); };
     next.addEventListener('mousemove', (e) => { sel = idxAt(e); setSel(); });

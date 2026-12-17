@@ -105,7 +105,7 @@ test('secrets: credential values never appear in API responses (incl. errors)', 
   assert.throws(() => secrets.openCredentials(row.cred_blob, { ...ids, uuid: '00000000-0000-4000-8000-000000000000' }));
 
   for (const p of ['/api/connections', '/api/status', '/api/accounts', '/api/sync/status', '/api/companies',
-    '/api/transactions', '/api/summary', '/api/insights', '/api/recurring', '/api/export.csv']) {
+    '/api/transactions', '/api/summary', '/api/insights', '/api/checks', '/api/position', '/api/recurring', '/api/export.csv']) {
     const r = await get(p);
     assert.equal(r.status, 200, p);
     assertNoSecret(r.text, p);

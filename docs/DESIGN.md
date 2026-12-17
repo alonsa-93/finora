@@ -94,25 +94,40 @@ the real percentage (e.g. 102%). It has an `aria-label` sentence; the figure is 
   glass; modal ones get a blurred scrim; toasts and tooltips are solid (espresso in light, cream in dark).
 
 ## סקירה: the overview
-The first screen answers "where do I stand right now?" (`views/position.js`, `css/position.css`,
-data from `GET /api/position`):
-1. **The bank balance now**, on the coral hero: the figure, how it changed this month, and what is
-   left after the card charges still to come.
-2. **The credit cards now** (glass, beside it): what is charged and not yet paid from the bank, per
-   card, with the next charge.
-3. **How both moved** over the picked months: bank and cards apart, each with its own chart. The
-   daily bank balance is rebuilt backwards from today's balance (`server/position.js`).
-4. **Red flags** with what to do about them (at most four in view, the most serious first), then the
-   other insights.
+The screen answers "how is this month, and what do I need to do?" (`views/overview.js`,
+`views/position.js`; `css/overview.css`, `css/position.css`). Every fact appears once, top to bottom:
+1. **The month in one card** (the coral hero, from `GET /api/summary`): "יצא עד היום", ONE verdict in
+   shekels against the same days of a normal month ("כרגיל לשלב הזה של החודש" / "X ₪ יותר מהרגיל…"),
+   one forecast sentence ("עד סוף החודש צפויים לצאת בערך…"), and three chips: נכנס עד היום, ההפרש עד
+   היום (only a month that ended says "נשאר"), and the normal month itself. A footnote names the three
+   months the normal month is the average of.
+2. **בבנק, ומה יירד ממנו** (glass, beside it, from `GET /api/position` → `ledger`): the balance today,
+   every charge already known to leave the bank until one date (card bills "נכון להיום", fixed charges
+   and instalments paid from the bank; with more than four fixed charges the three biggest stay in view
+   with their dates and the rest fold into one row that opens), and the bottom line "יישאר בבנק ב-…",
+   worked out from the whole-shekel rows on screen, so they add up to it. A shortfall is red, with what
+   to do; otherwise one line says the balance covers what is known. Money that will come in is never
+   guessed (the note only says what a normal month brings). Under it "ובכרטיסים, עד אז": the known
+   subscriptions and instalments that go through a card, by date, never summed into the bank line.
+3. **כדאי לבדוק** (under the month card, beside the ledger): ONE list for the whole screen (`checks`):
+   at most three items in view, the biggest money first, each with the money at stake, "מה לעשות" and a
+   link to the rows; the rest behind "עוד N דברים, פחות דחופים". A check about a category quotes the
+   figures of the category table under it (one "usual" per category on a screen) and that category is
+   always a row of the table.
+4. **לאן הלך הכסף** (categories against the same days of a normal month, in shekels; "אחר" says what
+   is inside it; the top six, "כל השאר" and a total that equals the hero, in whole shekels that add up;
+   a category with a bill that comes every second month shows its gap in a neutral colour with the
+   reason: which bill, and whether it came this time) beside **איפה הוצאת הכי הרבה**.
+5. **לאורך זמן** (closed by default, remembered in pref `ovDeep`): the bank balance day by day and the
+   card bills per charge month (each with its own period chips), 12 months of income vs expenses, and
+   the month's cumulative pace.
 
-While a new period loads, the current content stays, dimmed, at its height, so the page never jumps.
-
-**לעומק** (closed by default, remembered in pref `ovDeep`) holds the spending of a period (the coral
-hero with its pace, forecast, comparison sentence and the ring), all conclusions, categories vs.
-average, top merchants, accounts, the upcoming-charges calendar (a four-week grid from this Sunday
-with dots on charge days, today in coral, the next charges listed) and 12 months.
-At 1440x900 everything above "לעומק" fits without scrolling. A 5-second test should answer
-"where do I stand, and is anything wrong?".
+"A normal month" has one meaning on this screen: the average of the three full months before
+(`summary.normal`). The header holds the screen's only period control. A month that ended shows 1, 3
+(that month's checks, from `GET /api/checks`) and 4; a longer period shows 1 and 4 against the period
+before. While a new period loads, the trends keep their content, dimmed, at its height.
+A 5-second test should answer "is this month normal, will the bank cover what is coming, and is
+anything wrong?".
 
 ## תנועות and the floating layers
 The shared page grid (see "One system") holds the page header, the filter bar and the sheet; the
@@ -199,37 +214,33 @@ Route `#/annual?end=YYYY-MM&tab=prices&item=<key>`, shortcut Ctrl+5. Also in the
 arrow keys, RTL: ← is the next tab), the period stepper ("עד אוקטובר 2026"; PageDown / PageUp step a
 month) on the far side. Styles in `assets/css/annual.css`.
 
-**סיכום השנה, top to bottom:** a partial-data notice when it applies ("יש נתונים על 8 חודשים — ההשוואה
-לשנה הקודמת תופיע כשיצטברו יותר נתונים (צריך 24 חודשים)") → the coral hero for the year (tag with the
-range and how many months have data, "הוצאת בשנה האחרונה", the total, the sentence against the year
-before with an arrow and יותר/פחות, the income line, chips: monthly average, what was left, the costliest
-month; pills to the year's expenses / income) with a **savings-rate ring** ("נשאר מההכנסות", the previous
-year's rate under it; a negative year shows an empty ring and says "הוצאת יותר מההכנסות") beside a glass
-card **מול השנה הקודמת** (income, expenses, left, savings rate: this year, last year, change in words
-with an arrow; below 1240px the words collapse to arrow + signed number, still read out). Without a
-previous year that card explains why and shows a meter of months collected out of 24 → four KPI cards
-with sparklines of the covered months (income, expenses, left, fixed charges per month with "התייקרו ב-402
-₪ בשנה") → **מסקנות לשנה** (the first four in full, the rest one line each, same card language as the
-overview) beside the most / least expensive months (rank badge red / green, the driving category, a bar;
-click opens that month's overview) and income stability (level in words, the coefficient of variation,
-unusual months) → income vs expenses with **dashed least-squares trend lines** (green / dark red,
-labelled at the newest end; months without data show "–") → category trends as a table of **small
-multiples** (a 30px sparkline per category, total and monthly average, first-vs-last-3-months change with
-an arrow and words, trend label; "עולה בהדרגה" / "יורדת" tags for growers and shrinkers; when the quarters
-moved but the trend line is flat the cell says "תנודתי, בלי מגמה" instead of a coloured arrow) → fixed
-commitments (per month now, per year, start vs end of the period, every price change with התייקר / הוזל
-tags and ₪ per year) beside the instalments still to pay (total, per month, each plan with a paid bar and
-"שולמו 5 מתוך 6", and a per-month list).
+**סיכום השנה, top to bottom, every fact once:** a partial-data notice when it applies → the coral hero
+("נשאר בשנה", the figure, two sentences: the share of income that stayed against the year before, and the
+difference in shekels split into what came in and what went out; chips נכנס / יצא with the change in
+shekels and percent, and "ממוצע לחודש"; a note that "נשאר" is in minus out, not the bank balance) with the
+**savings-rate ring** → **מה השתנה לעומת השנה הקודמת**: THE list of changes: the income row, then the five
+categories that moved most (last year ← this year, a bar, "X ₪ יותר / פחות"), "כל השאר" and a total that
+equals the change in spending. Every row says who moved it ("בעיקר: … X ₪ פחות"): income sources for the
+income row, merchants for a category. Without a full year before: the last three months against the first three
+→ **כדאי לבדוק**: at most three things to act on, the biggest money first (the same component as the
+overview); what the screen says elsewhere (totals, category moves, the dearest month, unusual income) is
+not repeated → **חודש אחר חודש**: income vs expenses with dashed trend lines, then four facts: ממוצע
+לחודש, the dearest month (its driver, unless it is "אחר"), the cheapest month, and the income range
+(lowest to highest, with their months; the word beside it follows that range) → **לאן הלך הכסף בשנה**:
+category, in the year, average per month, the change against the year before (when there is one) and a
+30px sparkline; "אחר" says what is inside it; "כל השאר" and a total → **מה כבר מחויב קדימה**: fixed
+charges per month and instalments left, in one row, with the plans one click away.
+The year never says "a normal month": it uses "ממוצע לחודש", one number.
 
 **מגמות מחירים:** four summary cards (the coral one: increases in fixed charges, ₪/year), a plain
-explanation of the rules (we only see receipt totals, so "קנייה ממוצעת", never "prices"), then the ranked
+explanation of the rules behind "איך זה מחושב" (we only see receipt totals, so "קנייה ממוצעת", never "prices"), then the ranked
 **התייקרו / הוזלו** lists (toggle buttons with `aria-pressed`; Enter moves focus to the chart) beside a
 sticky detail panel: a hand-drawn **price-history chart** (time right-to-left; recurring charges as a step
 line with every change point ringed in red / green, a dotted rule and "+10%" label; merchants as the
 monthly average purchase with the first and last three months shaded and their levels dashed), a
 readout that follows the mouse and the arrow keys (Home / End), a table toggle, and the facts in a
 definition list. Below: all recurring charges, and the frequent merchants with visits per month and
-average purchase first → last and what changed.
+average purchase first → last and what changed; merchants with too few visits to compare fold into one line.
 
 ## שאלות: questions about your money
 Rail item Ctrl+6 (icon `chat`), `views/chat.js` + `css/chat.css`. Answers are computed locally by

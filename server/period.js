@@ -5,7 +5,7 @@
 import { CATEGORY_BY_ID } from './categories.js';
 import { addDays, addMonths, addMonthsToDate, daysBetween, daysInMonth, monthOf, isValidMonth } from './dates.js';
 import { toILS } from './money.js';
-import { detectRecurring, computeUpcoming, upcomingCardChargesTotal } from './analytics.js';
+import { detectRecurring, computeUpcoming, upcomingCardChargesTotal, topMerchantsOf } from './analytics.js';
 
 export const PRESETS = ['m1', 'm3', 'ytd', 'y1'];
 const MAX_MONTHS = 36;
@@ -145,12 +145,35 @@ export function computePeriodSummary(ds, p) {
   }));
   const withBal = ds.accounts.filter((a) => a.type === 'bank' && a.balance != null);
 
+  // A bill that comes every second month lands a different number of times in two equal periods:
+  // the category then differs by itself, and the view says so.
+  const recurring = detectRecurring(ds);
+  const bimonthly = new Map(recurring.filter((r) => r.cadence === 'bimonthly').map((r) => [r.merchantKey, r.description]));
+  const inCur = inPeriod(p);
+  const inPrev = inPeriod(prev);
+  const curRows = [];
+  const swing = new Map();   // category -> { name, cur: times in this period, prev: times in the one before }
+  for (const r of ds.rows) {
+    const here = r.date >= p.from && r.date <= p.to && inCur(r.date);
+    const there = !here && r.date >= prev.from && r.date <= prev.to && inPrev(r.date);
+    if (here) curRows.push(r);
+    if ((!here && !there) || r.contrib?.type !== 'expense' || !bimonthly.has(r.merchantKey)) continue;
+    const sw = swing.get(r.contrib.category) || { name: bimonthly.get(r.merchantKey), cur: 0, prev: 0 };
+    sw[here ? 'cur' : 'prev'] += 1;
+    swing.set(r.contrib.category, sw);
+  }
+  const topOfCat = topMerchantsOf(curRows);
   const byCategory = [];
   for (const [cat, c] of cur.byCat) {
     if (c.amount <= 0) continue;
     const meta = CATEGORY_BY_ID.get(cat) || CATEGORY_BY_ID.get('other');
     const prevAmount = prevHasData ? toILS(Math.max(0, before.byCat.get(cat)?.amount || 0)) : null;
-    byCategory.push({ category: cat, name: meta.name, color: meta.color, amount: toILS(c.amount), prevAmount, count: c.count });
+    const sw = swing.get(cat);
+    byCategory.push({
+      category: cat, name: meta.name, color: meta.color, amount: toILS(c.amount), prevAmount, count: c.count,
+      top: topOfCat.get(cat) || [],
+      bimonthly: prevHasData && sw && sw.cur !== sw.prev ? { name: sw.name, charged: sw.cur > sw.prev } : null,
+    });
   }
   byCategory.sort((a, b) => b.amount - a.amount || (a.category < b.category ? -1 : 1));
 
@@ -180,7 +203,8 @@ export function computePeriodSummary(ds, p) {
     const from = `${m}-01` > p.from ? `${m}-01` : p.from;
     const to = monthEnd(m) < p.to ? monthEnd(m) : p.to;
     const t = periodTotals(ds, { kind: 'range', from, to });
-    return { month: m, income: toILS(t.income), expenses: toILS(t.expenses) };
+    // a month the period only touches part of says so (half a September is not a collapse)
+    return { month: m, income: toILS(t.income), expenses: toILS(t.expenses), partial: from !== `${m}-01` || to !== monthEnd(m), from, to };
   });
   const endMonth = monthOf(p.to);
   const monthly = [];
@@ -192,7 +216,7 @@ export function computePeriodSummary(ds, p) {
 
   const isCurrent = p.to === today;
   const upcoming = isCurrent
-    ? computeUpcoming(ds, detectRecurring(ds)).map((u) => ({ description: u.description, amount: toILS(u.amount), expectedDate: u.expectedDate, kind: u.kind }))
+    ? computeUpcoming(ds, recurring).map((u) => ({ description: u.description, amount: toILS(u.amount), expectedDate: u.expectedDate, kind: u.kind }))
     : [];
 
   return {

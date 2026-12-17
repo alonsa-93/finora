@@ -363,6 +363,7 @@ test('input: out-of-range limit / offset and invalid sort / order / month / ids 
   for (const qs of ['month=2026-13', 'month=x']) {
     assert.equal((await get(`/api/summary?${qs}`)).status, 400, `summary ${qs}`);
     assert.equal((await get(`/api/insights?${qs}`)).status, 400, `insights ${qs}`);
+    assert.equal((await get(`/api/checks?${qs}`)).status, 400, `checks ${qs}`);
   }
   for (const qs of ['from=x', 'to=2026-1-1']) assert.equal((await get(`/api/export.csv?${qs}`)).status, 400, `export ${qs}`);
   for (const p of ['/api/transactions/abc', '/api/transactions/-1', '/api/transactions/12345678901', '/api/transactions/1.5']) {

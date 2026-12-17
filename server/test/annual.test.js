@@ -179,6 +179,20 @@ test('annual: 24 months -> previous year, exact totals and changes', () => {
   const g = out.categories.find((c) => c.category === 'groceries');
   assert.equal(g.trend.direction, 'up');
   assert.equal(g.quarters.diff, 4 * 6 * 9); // 9 months between the centres of the first and last 3
+  // "what changed against the year before": income, and every category; the rows add up to the change in spending
+  assert.equal(out.changes.income, 12000);
+  assert.equal(out.changes.expenses, out.totals.expenses - out.previous.expenses);
+  assert.equal(out.changes.net, out.changes.income - out.changes.expenses);
+  const sum = out.changes.categories.reduce((s, c) => s + c.diff, 0);
+  assert.ok(Math.abs(sum - out.changes.expenses) < 0.01, 'the category rows add up to the change in spending');
+  for (const c of out.changes.categories) assert.ok(Math.abs(c.total - c.prevTotal - c.diff) < 0.01);
+  assert.ok(Math.abs(out.changes.categories[0].diff) >= Math.abs(out.changes.categories.at(-1).diff), 'the biggest move first');
+  // the "why" of the rows: income sources and merchants that moved the same way as their row
+  assert.ok(out.changes.incomeSources.length >= 1);
+  for (const g of out.changes.incomeSources) assert.ok(g.diff > 0 && Math.abs(g.total - g.prevTotal - g.diff) < 0.01);
+  for (const c of out.changes.categories) for (const g of c.movers) assert.equal(Math.sign(g.diff), Math.sign(c.diff));
+  assert.ok(out.changes.categories[0].movers.length >= 1);
+  assert.ok(g.top.length >= 1 && g.top[0].description && g.top[0].amount > 0, 'each category names its biggest merchants');
 });
 
 test('price trends: ticket up with flat visits -> driver "ticket"; recurring step counted per year', () => {
@@ -283,4 +297,8 @@ test('annual: unusual income month and open instalments', () => {
 test('every annual conclusion that asks for action carries a tip', async () => {
   const { ANNUAL_TIPS } = await import('../annual.js');
   for (const t of ANNUAL_INSIGHT_TYPES) if (t !== 'yearCoverage') assert.ok(ANNUAL_TIPS[t], `tip for ${t}`);
+});
+
+test('annual: no full year before -> no "what changed" list (nothing is compared with a partial year)', () => {
+  assert.equal(annualOutput(computeAnnual(household(14))).changes, null);
 });

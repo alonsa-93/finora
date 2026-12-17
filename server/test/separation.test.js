@@ -99,7 +99,7 @@ test('separation end to end: lenses match lensRows(), the sides add up, no leaks
 
   const month = new Date().toISOString().slice(0, 7);
   const screens = (lens) => [
-    `/api/summary?lens=${lens}`, `/api/summary?lens=${lens}&period=y1`, `/api/position?lens=${lens}`,
+    `/api/summary?lens=${lens}`, `/api/summary?lens=${lens}&period=y1`, `/api/position?lens=${lens}`, `/api/checks?lens=${lens}`,
     `/api/insights?lens=${lens}`, `/api/annual?lens=${lens}`, `/api/annual/insights?lens=${lens}`,
     `/api/recurring?lens=${lens}`, `/api/price-trends?lens=${lens}`, `/api/export.csv?lens=${lens}`,
     `/api/transactions?lens=${lens}&month=${month}`, `/api/transactions?lens=${lens}&kind=spending`,

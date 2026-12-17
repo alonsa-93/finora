@@ -262,7 +262,16 @@ memory (newest 30, 30 minutes, the database they came from); unknown / expired �
 - `monthly` is the last 12 months ascending, including the selected one.
 - `forecast` is `null` for past months or when there is under 5 days of data.
 - `upcoming.kind`: `"recurring" | "installment" | "cardCharge"`.
-- `byCategory` is expenses only, sorted by amount desc.
+- `byCategory` is expenses only, sorted by amount desc. Each row also has `avgToDate` (what the
+  category usually reaches by this day of the month: the average of the same days in the months of
+  `normal`), `top` (its up to three biggest merchants, `[{ description, amount }]`) and `bimonthly`
+  (`null`, or `{ name, charged }` when it holds a bill that comes every second month: which bill, and
+  whether it came in this month, so the view can say why the category is above or below its usual).
+- `normal`: `{ months, income, expenses, incomeToDate, expensesToDate }`: the average of up to three
+  full months before the selected one; `…ToDate` covers the same days as the running month. `null`
+  without a full month before. This is the only meaning of "חודש רגיל" on the overview.
+- `forecast` is like for like: what went out so far, the fixed charges still to come, and what the
+  baseline months spent after this day of the month (scaled by this month's pace, within 0.6–1.5).
 
 #### Longer periods: `GET /api/summary?period=m1|m3|ytd|y1` · `?months=YYYY-MM,YYYY-MM` · `?from=YYYY-MM-DD&to=YYYY-MM-DD`
 `m1` / `m3` / `y1`: the last month / 3 months / 12 months up to today (rolling); `ytd`: from 1 January.
@@ -270,7 +279,10 @@ memory (newest 30, 30 minutes, the database they came from); unknown / expired �
 `from`/`to`: a date range (`to` is capped at today). The response has the same blocks as the month
 view plus `"mode": "period"`, `period` `{ kind, from, to, months? }`, `previous` (what it is compared
 with: the same months a year earlier for `months`, otherwise the equally long window right before),
-`isCurrent` (ends today), `days`, `periodMonthly` (each month in the period, clipped to it).
+`isCurrent` (ends today), `days`, `periodMonthly` (each month in the period, clipped to it: `partial`
+is true, with `from` / `to`, when the period covers only part of the month). `byCategory[]` has `top`
+and `bimonthly` (`{ name, charged }` when such a bill landed a different number of times than in the
+previous period; `charged` = more times now).
 Differences: `totals` has no `prevExpensesSameDay`; `byCategory[].prevAmount` is the previous
 period's amount and there is no `avg3m`; `daily` is `null` for a set of months or a window over 62
 days (indexes align with `previous`); `forecast` is always `null`; `upcoming` only when `isCurrent`;
@@ -282,7 +294,7 @@ Plain-language conclusions, most important first (max ~8).
 [{ "id": "cat-spike-restaurants", "type": "categorySpike", "severity": "warning",
    "title": "ההוצאה על מסעדות גבוהה ב-38% מהרגיל",
    "body": "הוצאת 1,240 ₪ החודש, לעומת ממוצע של 900 ₪ בשלושת החודשים האחרונים.",
-   "amount": 340, "category": "restaurants",
+   "amount": 340, "impact": 340, "impactLabel": "מעל הרגיל בקטגוריה", "category": "restaurants",
    "action": { "label": "הצג תנועות", "filter": { "category": "restaurants", "month": "2026-11" } } }]
 ```
 `type`: `categorySpike | categoryDrop | subscription | duplicateCharge | unusualCharge |
@@ -290,6 +302,15 @@ forecast | newMerchant | feeCharge | lowBalance | savingsRate | priceIncrease`.
 `severity`: `"good" | "info" | "warning" | "alert"`.
 `action.filter` uses the same keys as the `/api/transactions` query (plus optional `ids: [..]`,
 which `/api/transactions` also accepts as `ids=1,2,3`).
+`impact` (₪, optional) is the money at stake, with `impactLabel` saying what it measures ("יותר בשנה",
+"אולי חויב פעמיים", "מעל הרגיל שם"…); lists are ranked by it.
+
+### GET /api/checks?month=YYYY-MM  (default: current month)
+"כדאי לבדוק": the one list of things to look at. `{ "main": [...], "more": [...] }`, items shaped like
+`/api/insights` plus `tip`. `main`: `alert` / `warning` items, the biggest `impact` first; `more`:
+the rest. For the current month it is the same list as `/api/position` → `checks` (with the bank and
+card flags); for a month that ended, that month's insights. `forecast` and `lowBalance` are left out:
+the month card and the ledger say them. 400 for an invalid month.
 
 ### GET /api/position?months=YYYY-MM,YYYY-MM,...
 The overview's first screen: where the user stands now. `months` (optional, at most 36, future months
@@ -307,6 +328,12 @@ dropped) picks the months of the trends; default: the last 6 up to the current o
              "average": 3000, "averageMonths": 5, "thisMonth": 2500,
              "months": [{ "month": "2026-11", "label": "נובמבר 2026", "complete": false, "total": 2500,
                           "byCard": [{ "id": 2, "amount": 2500 }] }] },
+  "ledger": { "asOf": "2026-11-20", "until": "2026-12-21", "start": 10000,
+              "rows": [{ "date": "2026-12-01", "description": "שכר דירה", "amount": 3000, "kind": "recurring" },
+                       { "date": "2026-12-10", "description": "חיוב מקס •1111", "amount": 4050, "kind": "cardCharge" }],
+              "onCards": { "rows": [{ "date": "2026-12-18", "description": "NETFLIX", "amount": 50, "kind": "recurring" }], "total": 50 },
+              "total": 7050, "after": 2950, "short": 0, "tip": null },
+  "checks": { "main": [], "more": [] },
   "redFlags": [{ "type": "cardAboveNormal", "severity": "alert", "title": "…", "body": "…", "tip": "…",
                  "action": { "label": "הצג תנועות", "filter": { "ids": [1, 2] } } }],
   "insights": [] }
@@ -316,6 +343,15 @@ dropped) picks the months of the trends; default: the last 6 up to the current o
 - `cards.current`: card charges not yet taken from the bank (pending, or processed after today);
   `months[].total` is the bill by charge (processed) month; `average` is over complete months.
 - `afterCards`: `bank.current - cards.current` (`null` without both).
+- `ledger` (`null` without a bank account): today's balance (`start`) minus every charge already known
+  to leave the bank until `until` (31 days ahead, stretched to the last known card bill, at most 62):
+  the card bills as they stand today (`cardCharge`), and the fixed charges (`recurring`) and instalments
+  (`installment`) paid straight from a bank account. A fixed charge that sits on a card is not a row: it
+  reaches the bank inside that card's bill. `total` is the sum of the rows and `after = start - total`;
+  `short` is the shortfall when `after` is negative, with a `tip`. Money that will come in and purchases
+  not made yet are not guessed. `onCards`: the fixed charges and instalments known to go through a card
+  until `until`, by date; they join a card bill (this one or the next) and are never part of `total`.
+- `checks`: see `GET /api/checks`. `redFlags` / `insights` remain for older clients.
 - `redFlags`: `alert`/`warning` items, the most serious first: the month's insights (as in
   `/api/insights`) plus `cardAboveNormal` (the upcoming bill > 1.2 × `average` and ≥ 500 ₪ above it, at least 3 complete months; `alert` above 1.5 ×) and `bankDecline`
   (the bank balance fell three complete months running). `insights`: the rest. Every item has a `tip`
@@ -377,6 +413,9 @@ complete month may be chosen; a month after the last complete one → 400 `BAD_R
                    "plans": [{ "description": "KSP מחשבים", "category": "shopping", "monthly": 1299, "paid": 1, "of": 3, "remaining": 2,
                                "remainingAmount": 2598, "nextDate": "2026-11-20", "lastDate": "2026-12-20", "filter": { "ids": [986] } }],
                    "byMonth": [{ "month": "2026-11", "amount": 1299 }, { "month": "2026-12", "amount": 2082.33 }] },
+  "changes": { "income": 12000, "expenses": 1830, "net": 10170,
+               "categories": [{ "category": "groceries", "name": "סופר ומכולת", "color": "#2f9e77",
+                                "total": 17136, "prevTotal": 13680, "diff": 3456 }] },
   "incomeStability": { "cv": 0.106, "level": "variable", "median": 18450,
                        "unusual": [{ "month": "2026-04", "income": 25950, "diff": 7500 }] },
   "availableEnds": ["2026-10", "2026-09", "…"] }
@@ -392,11 +431,16 @@ complete month may be chosen; a month after the last complete one → 400 `BAD_R
 - `incomeStability`: needs 6 covered months. `level` by coefficient of variation: `stable` < 0.10 ≤
   `variable` < 0.25 ≤ `irregular`. `unusual`: |income − median| > max(3 × 1.4826 × MAD, 15% of the
   median, 1,000 ₪).
+- `changes`: only with a full previous year (else `null`): this year minus the year before for income,
+  expenses and net, and for every category of either year, the biggest move first. The category rows add
+  up to `changes.expenses`. `categories[].top`: the category's up to three biggest merchants.
+  `changes.incomeSources` (up to 3) and `changes.categories[].movers` (up to 2) say who moved the row:
+  `[{ description, total, prevTotal, diff }]`, only those that moved the same way as the row.
 - `extremes`: needs 6 covered months; `driver` = the category furthest above (most) / below (least) its
   monthly average.
 
 ### GET /api/annual/insights?end=YYYY-MM
-Year-level conclusions, same shape as `/api/insights`, in a fixed narrative order (max 10). Titles always
+Year-level conclusions, same shape as `/api/insights` (with `impact` in ₪ per year and `impactLabel`), in a fixed narrative order (max 10). Titles always
 start with a Hebrew word; every one has an `action.filter` (`from`/`to`, `category`, `direction`, `month`
 or `ids`, at most 500).
 
@@ -515,7 +559,7 @@ save dialog defaults to Downloads.
 ## Business mode
 
 ### The lens: `?lens=all|business|private`
-Accepted by every read endpoint: summary (all forms), insights, position, recurring, annual, annual/insights,
+Accepted by every read endpoint: summary (all forms), insights, checks, position, recurring, annual, annual/insights,
 price-trends, transactions, export.csv. `POST /api/chat` takes `lens` in the body. While business mode is
 off the lens is ignored and everything is `all`.
 

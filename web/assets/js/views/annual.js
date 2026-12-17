@@ -1,6 +1,6 @@
 // שנתי: the last 12 complete months against the 12 before them (סיכום השנה), told as one story
 // (see yearTab), and what got more or less expensive (מגמות מחירים). Data: /api/annual, /api/annual/insights, /api/price-trends.
-import { h, s, icon, sevMark, mount, avatarOf } from '../dom.js';
+import { h, s, icon, mount, avatarOf } from '../dom.js';
 import { api } from '../api.js';
 import { on, rememberMerchants } from '../store.js';
 import { go } from '../router.js';
@@ -11,6 +11,7 @@ import {
   isNum, money, moneyText, pctText, monthLabel, monthShortYear, dateLong, intText,
 } from '../format.js';
 import { monthStepper, errorState } from './common.js';
+import { checksPanel } from './position.js';
 
 const TABS = [{ id: 'year', label: 'סיכום השנה' }, { id: 'prices', label: 'מגמות מחירים' }];
 const monthsHe = (n) => (n === 1 ? 'חודש אחד' : n === 2 ? 'חודשיים' : `${intText(n)} חודשים`);
@@ -110,12 +111,20 @@ export function mountAnnual(container, params) {
   }
 
   /* =============================== the year =============================== */
-  // One story, top to bottom, each number said once:
-  //  1. the bottom line: what was left, what came in and went out, against the year before
-  //  2. what to take from it: the conclusions, each with what to do
-  //  3. month by month: the chart, the typical / dearest / cheapest month, how steady the income is
-  //  4. where the money went: categories and how each moved
-  //  5. what is already committed ahead: fixed charges and instalments
+  // One story, top to bottom, every fact once:
+  //  1. the bottom line: what was left, what came in and went out, against the year before, in shekels
+  //  2. what changed against the year before: income, then the categories that moved most. THE list of changes.
+  //  3. worth checking: at most three things to act on, the biggest money first
+  //  4. month by month: the chart, the average / dearest / cheapest month, the range of the income
+  //  5. where the money went: categories, in the year and per month. The rows add up to the total.
+  //  6. what is already committed ahead: fixed charges and instalments, in one row
+  // Whole shekels everywhere, and differences are taken from the rounded figures, so the screen adds up.
+  const R0 = (v) => Math.round(v || 0);
+  const yearOf = (a) => ({
+    inc: R0(a.totals.income), exp: R0(a.totals.expenses),
+    pInc: a.previous ? R0(a.previous.income) : null, pExp: a.previous ? R0(a.previous.expenses) : null,
+  });
+
   function yearTab(a) {
     if (!a.totals) {
       return h('section', { class: 'panel an-empty' }, h('div', { class: 'state' },
@@ -127,10 +136,11 @@ export function mountAnnual(container, params) {
     return [
       coverageNotice(a),
       bottomLine(a),
-      takeawaysPanel(Array.isArray(ins) ? ins : null, ins?.error || null),
+      changesPanel(a),
+      toCheck(Array.isArray(ins) ? ins : null, ins?.error || null),
       monthsSection(a),
       categoriesPanel(a),
-      h('div', { class: 'an-row2' }, fixedPanel(a), instalmentsPanel(a)),
+      committedPanel(a),
     ];
   }
 
@@ -147,58 +157,66 @@ export function mountAnnual(container, params) {
   function bottomLine(a) {
     const t = a.totals;
     const n = a.coverage.months;
+    const y = yearOf(a);
+    const net = y.inc - y.exp;
     const tag = `${monthShortYear(a.start)} – ${monthShortYear(a.end)} · ${n === 12 ? '12 חודשים' : `${intText(n)} מתוך 12 חודשים עם נתונים`}`;
-    const left = t.net >= 0;
+    const left = net >= 0;
     return h('section', { class: 'hero an-hero', 'aria-labelledby': 'an-hero-h' },
       h('div', { class: 'hero-main' },
         h('p', { class: 'hero-tag' }, h('span', { class: 'hero-tag-dot', 'aria-hidden': 'true' }), tag),
-        h('h2', { class: 'hero-label', id: 'an-hero-h' }, left ? 'נשאר לך בשנה' : 'יצא יותר ממה שנכנס, ב-'),
-        h('p', { class: ['hero-figure', left ? null : 'neg'] }, money(Math.abs(t.net), { decimals: 0 })),
+        h('h2', { class: 'hero-label', id: 'an-hero-h' }, left ? 'נשאר בשנה' : 'יצא יותר ממה שנכנס, ב-'),
+        h('p', { class: ['hero-figure', left ? null : 'neg'] }, money(Math.abs(net), { decimals: 0 })),
         h('p', { class: 'hero-sentence an-verdict' }, verdict(a)),
         h('dl', { class: 'hero-stats an-stats' },
-          stat('נכנס', t.income, a.change?.incomePct, true, a.previous?.income, 'arrowDownIn'),
-          stat('יצא', t.expenses, a.change?.expensesPct, false, a.previous?.expenses, 'card'),
-          stat('בחודש רגיל יצא', t.avgMonthlyExpenses, null, false, null, 'calendar')),
+          stat('נכנס', y.inc, y.pInc, true, a.change?.incomePct, 'arrowDownIn'),
+          stat('יצא', y.exp, y.pExp, false, a.change?.expensesPct, 'card'),
+          h('div', { class: 'hero-stat an-stat' },
+            h('dt', null, h('span', { class: 'hs-ico' }, icon('calendar')), 'ממוצע לחודש'),
+            h('dd', null, money(t.avgMonthlyExpenses, { decimals: 0 }), h('span', { class: 'an-prev-y' }, 'יצא בחודש, בממוצע')))),
+        h('p', { class: 'hero-note' }, '"נשאר" הוא מה שנכנס פחות מה שיצא בתקופה. זו לא יתרת הבנק.'),
         h('div', { class: 'hero-actions' },
           h('button', { class: 'pill-solid', type: 'button', onclick: () => go('transactions', { from: a.from, to: a.to, kind: 'spending' }) }, 'כל ההוצאות בתקופה', icon('chevron')),
           h('button', { class: 'pill-ghost', type: 'button', onclick: () => go('transactions', { from: a.from, to: a.to, kind: 'income' }) }, 'ההכנסות'))),
       savingsRing(a));
   }
 
-  /** The year in one or two sentences: how much of the income stayed, and whether spending ran ahead of income. */
+  /** The year in two sentences: how much of the income stayed, and how that differs from the year before, in shekels. */
   function verdict(a) {
-    const t = a.totals, c = a.change;
+    const t = a.totals;
     const rate = t.savingsRate;
+    const pRate = a.previous?.savingsRate;
+    const pct = (v) => h('bdi', { class: 'num' }, pctText(v));
     const out = [];
     if (!isNum(rate)) out.push('אין הכנסות בתקופה, אז אין מה להשוות אליהן.');
     else if (rate < 0) out.push('ההוצאות עברו את ההכנסות. זה הדבר הראשון לטפל בו.');
-    else if (rate < 10) out.push('נשאר ', h('bdi', { class: 'num' }, pctText(rate)), ' מההכנסות: מעט. יעד סביר הוא 10%–20%.');
-    else out.push('נשאר ', h('bdi', { class: 'num' }, pctText(rate)), ` מההכנסות: ${rate >= 20 ? 'שנה טובה' : 'בטווח הסביר'}.`);
-    if (c && isNum(c.expensesPct) && isNum(c.incomePct)) {
-      if (c.expensesPct - c.incomePct >= 3 && c.expensesPct >= 3) {
-        out.push(' ההוצאות עלו מהר יותר מההכנסות (', h('bdi', { class: 'num' }, pctText(c.expensesPct)), ' מול ', h('bdi', { class: 'num' }, pctText(c.incomePct)), ').');
-      } else if (c.expensesPct <= -3) {
-        out.push(' ההוצאות ירדו ב-', h('bdi', { class: 'num' }, pctText(Math.abs(c.expensesPct))), ' מהשנה שלפניה.');
-      } else if (Math.abs(c.expensesPct) < 3) {
-        out.push(' ההוצאות בערך כמו בשנה שלפניה.');
+    else out.push('נשאר ', pct(rate), ' מההכנסות', isNum(pRate) ? [', לעומת ', pct(pRate), ' בשנה הקודמת'] : null, '.');
+    const y = yearOf(a);
+    if (y.pInc !== null) {
+      const dInc = y.inc - y.pInc, dExp = y.exp - y.pExp, dNet = dInc - dExp;
+      const m = (v) => money(Math.abs(v), { decimals: 0 });
+      if (Math.abs(dNet) < Math.max(500, y.pInc * 0.01)) out.push(' בערך כמו בשנה הקודמת.');
+      else {
+        out.push(' ', h('strong', null, m(dNet), dNet < 0 ? ' פחות' : ' יותר', ' מבשנה הקודמת'), ': ',
+          'נכנסו ', m(dInc), dInc < 0 ? ' פחות' : ' יותר', ', ויצאו ', m(dExp), dExp < 0 ? ' פחות' : ' יותר', '.');
       }
     }
     return out;
   }
 
-  /** One figure of the bottom line, with its change against the year before in words (never colour alone). */
-  function stat(label, value, ch, upGood, prev, ico) {
+  /** One figure of the bottom line, with its change against the year before: shekels first, the percent beside it. */
+  function stat(label, value, prev, upGood, pct, ico) {
     let change = null;
-    if (isNum(ch)) {
-      change = Math.abs(ch) < 3
-        ? h('span', { class: 'an-ch' }, 'כמו בשנה שלפניה')
-        : h('span', { class: ['an-ch', (ch > 0) === upGood ? 'good' : 'bad'] }, icon(ch > 0 ? 'arrowUp' : 'arrowDown'),
-          `${ch > 0 ? 'עלייה' : 'ירידה'} של `, h('bdi', { class: 'num' }, pctText(Math.abs(ch))));
+    if (prev !== null) {
+      const d = value - prev;
+      change = Math.abs(d) < Math.max(500, prev * 0.01)
+        ? h('span', { class: 'an-ch' }, 'כמו בשנה הקודמת')
+        : h('span', { class: ['an-ch', (d > 0) === upGood ? 'good' : 'bad'] }, icon(d > 0 ? 'arrowUp' : 'arrowDown'),
+          money(Math.abs(d), { decimals: 0 }), d > 0 ? ' יותר' : ' פחות', isNum(pct) ? [' · ', h('bdi', { class: 'num' }, pctText(Math.abs(pct)))] : null);
     }
     return h('div', { class: 'hero-stat an-stat' },
       h('dt', null, h('span', { class: 'hs-ico' }, icon(ico)), label),
       h('dd', null, money(value, { decimals: 0 }),
-        change, isNum(prev) ? h('span', { class: 'an-prev-y' }, 'שנה קודמת: ', money(prev, { decimals: 0 })) : null));
+        change, prev !== null ? h('span', { class: 'an-prev-y' }, 'שנה קודמת: ', money(prev, { decimals: 0 })) : null));
   }
 
   /** Ring = what was left as a share of income. A negative year shows an empty ring and says so in words. */
@@ -212,91 +230,115 @@ export function mountAnnual(container, params) {
       s('circle', { cx: 64, cy: 64, r: R, class: 'ring-track' }),
       s('circle', { cx: 64, cy: 64, r: R, class: 'ring-arc', 'stroke-dasharray': `${(C * frac).toFixed(2)} ${C.toFixed(2)}`, transform: 'rotate(-90 64 64)' }));
     const prev = a.previous?.savingsRate;
-    const lbl = neg ? 'הוצאת יותר מההכנסות' : 'נשאר מההכנסות';
+    const lbl = neg ? 'יצא יותר ממה שנכנס' : 'נשאר מההכנסות';
     const sr = `${neg ? 'מינוס ' : ''}${pctText(rate)} ${lbl}${isNum(prev) ? `. בשנה הקודמת: ${pctText(prev)}` : ''}`;
     return h('div', { class: 'hero-side' },
-      h('figure', { class: 'ring', role: 'img', 'aria-label': `שיעור החיסכון: ${sr}` },
+      h('figure', { class: 'ring', role: 'img', 'aria-label': sr },
         svg,
         h('figcaption', { class: 'ring-center', 'aria-hidden': 'true' },
           h('bdi', { class: 'num ring-pct' }, `${neg ? '−' : ''}${pctText(rate)}`),
           h('span', { class: 'ring-label' }, lbl))),
-      h('p', { class: 'ring-note' }, isNum(prev) ? ['שנה קודמת: ', h('bdi', { class: 'num' }, pctText(prev))] : 'שיעור החיסכון'));
+      isNum(prev) ? h('p', { class: 'ring-note' }, 'שנה קודמת: ', h('bdi', { class: 'num' }, pctText(prev))) : null);
   }
 
-  /* ---------- 2. what to take from the year ---------- */
-  // The year's totals are already in the bottom line: a conclusion that only repeats them is left out,
-  // unless it is a warning (spending ran ahead, little or nothing left, income fell).
-  const TOTALS_TYPES = new Set(['yearCoverage', 'yearSpending', 'yearSavings', 'yearIncome']);
-  function takeawaysPanel(all, err) {
-    let body;
-    let more = null;
-    const list = all ? all.filter((i) => !TOTALS_TYPES.has(i.type) || i.severity === 'warning' || i.severity === 'alert') : null;
-    if (err) body = errorState('לא הצלחנו לטעון את המסקנות', err.message, load);
-    else if (!list || !list.length) body = h('p', { class: 'empty-line ins-empty' }, sevMark('good'), ' אין בשנה הזו שינוי שדורש תשומת לב.');
-    else {
-      const TOP = 4;
-      const top = list.slice(0, TOP), rest = list.slice(TOP);
-      body = h('ol', { class: 'ins-list' }, top.map((it) => insightItem(it, false)));
-      if (rest.length) {
-        const restList = h('ol', { class: 'ins-list ins-rest', id: 'an-ins-rest', start: String(TOP + 1) });
-        let open = false;
-        const lbl = () => (open ? 'בלי ההסברים' : `הסבר מלא ל${rest.length === 1 ? 'מסקנה הנוספת' : `-${intText(rest.length)} המסקנות הנוספות`}`);
-        const paint = () => restList.replaceChildren(...rest.map((it) => insightItem(it, !open)));
-        paint();
-        const toggle = h('button', { class: 'link ins-more', type: 'button', 'aria-controls': 'an-ins-rest', 'aria-expanded': 'false' }, lbl());
-        toggle.addEventListener('click', () => { open = !open; paint(); toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = lbl(); });
-        more = [restList, toggle];
-      }
-    }
-    const count = Array.isArray(list) ? list.filter((i) => i.severity === 'alert' || i.severity === 'warning').length : 0;
-    return h('section', { class: 'panel ins-panel an-ins', 'aria-labelledby': 'an-ins-h' },
-      h('div', { class: 'panel-head' }, h('h2', { id: 'an-ins-h' }, 'מה כדאי לקחת מהשנה'),
-        count ? h('span', { class: 'badge b-coral' }, `${count === 1 ? 'דבר אחד' : `${intText(count)} דברים`} לבדוק`) : null),
-      body, more);
-  }
-
-  /** What the insight's `amount` means, per annual type (server/annual.js). */
-  function keyFigure(it) {
-    if (!isNum(it.amount)) return null;
-    const L = {
-      yearSpending: 'הוצאות', yearCoverage: 'הוצאות', yearIncome: 'שינוי בחודש', fixedCostsChange: 'בשנה',
-      merchantTicket: 'בשנה', merchantFrequency: 'בשנה', categoryTrendUp: 'יותר בחודש', categoryTrendDown: 'פחות בחודש',
-      expensiveMonth: 'מעל חודש רגיל', instalmentsAhead: 'נשאר לשלם',
+  /* ---------- 2. what changed against the year before: THE list of changes ---------- */
+  const CHG_ROWS = 5;
+  function changesPanel(a) {
+    const ch = a.changes;
+    const id = 'an-chg-h';
+    if (!ch) return driftPanel(a);
+    const y = yearOf(a);
+    const dInc = y.inc - y.pInc, dExp = y.exp - y.pExp, dNet = dInc - dExp;
+    const cats = ch.categories.filter((c) => Math.round(c.diff) !== 0);
+    const top = cats.slice(0, CHG_ROWS);
+    const restCount = ch.categories.length - top.length;
+    const restDiff = dExp - top.reduce((sum, c) => sum + Math.round(c.diff), 0);
+    const maxAbs = Math.max(1, Math.abs(dInc), ...top.map((c) => Math.abs(c.diff)), Math.abs(restDiff));
+    // good = more money left: income up, or spending down
+    const row = ({ name, color, from, to, diff, good, onOpen, sub, cls }) => {
+      const cells = [
+        h('span', { class: 'an-chg-name' }, color ? h('span', { class: 'swatch', style: { background: color } }) : null, h('span', { class: 'an-chg-n' }, name), sub ? h('span', { class: 'an-chg-sub' }, sub) : null),
+        h('span', { class: 'an-chg-from' }, from === null ? '' : [money(from, { decimals: 0 }), h('span', { class: 'an-chg-arrow', 'aria-hidden': 'true' }, ' ← '), h('span', { class: 'sr-only' }, ' ואז '), money(to, { decimals: 0 })]),
+        h('span', { class: 'an-chg-bar', 'aria-hidden': 'true' }, h('span', { class: good ? 'good' : 'bad', style: { width: `${Math.max(2, (Math.abs(diff) / maxAbs) * 100)}%` } })),
+        h('span', { class: ['an-chg-diff', diff === 0 ? null : good ? 'good' : 'bad'] }, diff === 0 ? 'בלי שינוי' : [money(Math.abs(diff), { decimals: 0 }), diff > 0 ? ' יותר' : ' פחות']),
+      ];
+      return h('li', { class: ['an-chg-li', cls] }, onOpen
+        ? h('button', { type: 'button', class: 'row-btn an-chg-row', onclick: onOpen, title: `התנועות של ${name} בתקופה` }, cells)
+        : h('div', { class: 'an-chg-row' }, cells));
     };
-    if (it.type === 'yearSavings') return { label: it.amount >= 0 ? 'נשאר' : 'חסר', value: Math.abs(it.amount) };
-    if (it.type === 'unusualIncome') return { label: it.amount >= 0 ? 'מעל הרגיל' : 'מתחת לרגיל', value: Math.abs(it.amount) };
-    return L[it.type] ? { label: L[it.type], value: Math.abs(it.amount) } : null;
-  }
-
-  function insightItem(it, compact) {
-    const act = it.action && it.action.filter ? it.action : null;
-    const open = () => {
-      const f = { ...act.filter };
-      if (Array.isArray(f.ids)) f.ids = f.ids.join(',');
-      f.from_insight = it.title;
-      go('transactions', f);
+    // the "why" under a row: who moved it, in shekels (the year's biggest names when nothing moved it alone)
+    const whyOf = (list) => (list?.length ? ['בעיקר: ', list.map((m, i) => [i ? ', ' : '', h('bdi', null, m.description), ' ',
+      m.prevTotal === 0 ? ['חדש, ', money(Math.abs(m.diff), { decimals: 0 })] : m.total === 0 ? ['נפסק, ', money(Math.abs(m.diff), { decimals: 0 }), ' פחות'] : [money(Math.abs(m.diff), { decimals: 0 }), m.diff > 0 ? ' יותר' : ' פחות']])] : null);
+    const insideOf = (c) => {
+      if (c.movers?.length) return whyOf(c.movers);
+      if (c.category !== 'other') return null;
+      const t = (a.categories || []).find((x) => x.category === 'other')?.top || [];
+      return t.length ? ['בעיקר: ', t.map((m, i) => [i ? ', ' : '', h('bdi', null, m.description)])] : null;
     };
-    const tid = `an-ins-${String(it.id || '').replace(/[^\w-]/g, '')}`;
-    const kf = compact ? null : keyFigure(it);
-    return h('li', { class: ['ins', compact ? 'compact' : null], dataset: { sev: it.severity || 'info' } },
-      h('div', { class: 'ins-mark' }, sevMark(it.severity)),
-      h('div', { class: 'ins-body' }, h('h3', { id: tid }, it.title || ''),
-        !compact && it.body ? h('p', null, it.body) : null,
-        !compact && it.tip ? h('p', { class: 'ins-tip' }, h('strong', null, 'מה לעשות: '), it.tip) : null),
-      h('div', { class: 'ins-side' },
-        kf ? h('p', { class: 'ins-fig' }, h('span', { class: 'k' }, kf.label), money(kf.value, { decimals: 0 })) : null,
-        act ? (compact
-          ? h('button', { class: 'btn small ghost icon ins-act icon-only', type: 'button', onclick: open, 'aria-label': act.label || 'הצג תנועות', title: act.label || 'הצג תנועות', 'aria-describedby': tid }, icon('chevron'))
-          : h('button', { class: 'btn small accent ins-act', type: 'button', onclick: open, 'aria-describedby': tid }, h('span', null, act.label || 'הצג תנועות'), icon('chevron'))) : null));
+    // the size of the gap is said once, in the card above; here only how it splits
+    const lead = Math.abs(dNet) < Math.max(500, y.pInc * 0.01)
+      ? 'נשאר בערך כמו בשנה הקודמת. כך זה מתחלק, שורה אחרי שורה:'
+      : 'כך ההפרש מתחלק, שורה אחרי שורה:';
+    return h('section', { class: 'panel an-chg', 'aria-labelledby': id },
+      h('div', { class: 'panel-head' }, h('h2', { id }, 'מה השתנה לעומת השנה הקודמת'),
+        h('span', { class: 'sub' }, `${monthShortYear(a.start)} – ${monthShortYear(a.end)} מול 12 החודשים שלפניהם`)),
+      h('p', { class: 'an-chg-lead' }, lead),
+      h('h3', { class: 'an-sub-h' }, 'מה שנכנס'),
+      h('ul', { class: 'rows an-chg-list' }, row({
+        name: 'הכנסות', from: y.pInc, to: y.inc, diff: dInc, good: dInc > 0, sub: whyOf(ch.incomeSources),
+        onOpen: () => go('transactions', { from: a.from, to: a.to, kind: 'income' }),
+      })),
+      h('h3', { class: 'an-sub-h' }, 'מה שיצא, לפי הקטגוריות שזזו הכי הרבה'),
+      h('ul', { class: 'rows an-chg-list' },
+        top.map((c) => row({
+          name: c.name, color: c.color || 'var(--ink-4)', from: R0(c.prevTotal), to: R0(c.total), diff: Math.round(c.diff), good: c.diff < 0, sub: insideOf(c),
+          onOpen: () => go('transactions', { category: c.category, from: a.from, to: a.to }),
+        })),
+        restCount > 0 ? row({ name: `כל השאר (${intText(restCount)} קטגוריות)`, from: null, to: null, diff: restDiff, good: restDiff < 0, cls: 'rest' }) : null,
+        row({ name: 'סה״כ הוצאות', from: y.pExp, to: y.exp, diff: dExp, good: dExp < 0, cls: 'total' })));
   }
 
-  /* ---------- 3. month by month: the chart, then what stands out ---------- */
+  /** No full year before this one: how the months at the end of the period differ from those at its start. */
+  function driftPanel(a) {
+    const moved = (a.categories || [])
+      .filter((c) => c.quarters && isNum(c.quarters.firstAvg) && isNum(c.quarters.lastAvg))
+      .map((c) => ({ c, d: Math.round(c.quarters.lastAvg) - Math.round(c.quarters.firstAvg) }))
+      .filter((x) => Math.abs(x.d) >= 50)
+      .sort((p, q) => Math.abs(q.d) - Math.abs(p.d)).slice(0, CHG_ROWS);
+    if (!moved.length) return null;
+    const maxAbs = Math.max(1, ...moved.map((x) => Math.abs(x.d)));
+    return h('section', { class: 'panel an-chg', 'aria-labelledby': 'an-chg-h' },
+      h('div', { class: 'panel-head' }, h('h2', { id: 'an-chg-h' }, 'מה השתנה במהלך התקופה')),
+      h('p', { class: 'an-chg-lead' }, 'עוד אין שנה קודמת להשוות אליה. במקומה: שלושת החודשים האחרונים מול שלושת הראשונים, בממוצע לחודש.'),
+      h('ul', { class: 'rows an-chg-list' }, moved.map(({ c, d }) => h('li', { class: 'an-chg-li' },
+        h('button', { type: 'button', class: 'row-btn an-chg-row', onclick: () => go('transactions', { category: c.category, from: a.from, to: a.to }) },
+          h('span', { class: 'an-chg-name' }, h('span', { class: 'swatch', style: { background: c.color || 'var(--ink-4)' } }), h('span', { class: 'an-chg-n' }, c.name)),
+          h('span', { class: 'an-chg-from' }, money(c.quarters.firstAvg, { decimals: 0 }), h('span', { class: 'an-chg-arrow', 'aria-hidden': 'true' }, ' ← '), h('span', { class: 'sr-only' }, ' ואז '), money(c.quarters.lastAvg, { decimals: 0 }), ' בחודש'),
+          h('span', { class: 'an-chg-bar', 'aria-hidden': 'true' }, h('span', { class: d < 0 ? 'good' : 'bad', style: { width: `${Math.max(2, (Math.abs(d) / maxAbs) * 100)}%` } })),
+          h('span', { class: ['an-chg-diff', d < 0 ? 'good' : 'bad'] }, money(Math.abs(d), { decimals: 0 }), d > 0 ? ' יותר בחודש' : ' פחות בחודש'))))));
+  }
+
+  /* ---------- 3. worth checking: things to act on, the biggest money first ---------- */
+  // What the screen already says elsewhere is not repeated here: the totals (the bottom line), the categories
+  // that moved (the list above), the dearest month and the unusual income (month by month).
+  const SAID_ELSEWHERE = new Set(['yearCoverage', 'yearSpending', 'yearSavings', 'yearIncome', 'categoryTrendUp', 'categoryTrendDown', 'expensiveMonth', 'unusualIncome']);
+  function toCheck(all, err) {
+    if (err) return checksPanel(null, { error: err });
+    const list = (all || []).filter((i) => !SAID_ELSEWHERE.has(i.type));
+    const byImpact = (p, q) => (q.impact || 0) - (p.impact || 0);
+    const act = list.filter((i) => i.severity === 'alert' || i.severity === 'warning').sort(byImpact);
+    const know = list.filter((i) => i.severity !== 'alert' && i.severity !== 'warning').sort(byImpact);
+    // Nothing urgent: the things worth knowing take the three places, so the panel is never empty for no reason.
+    return checksPanel(act.length ? { main: act, more: know } : { main: know, more: [] }, { when: 'בשנה הזו' });
+  }
+
+  /* ---------- 4. month by month: the chart, then what stands out ---------- */
   function monthsSection(a) {
     const panel = chartPanel({
       title: 'חודש אחר חודש',
       sub: 'הכנסות מול הוצאות, הישן מימין. לחיצה על חודש פותחת את הסקירה שלו',
       className: 'an-months',
-      legend: legend([['k-in', 'הכנסות'], ['k-out', 'הוצאות'], ['k-tl', 'קו מגמה']]),
+      legend: legend([['k-in', 'הכנסות'], ['k-out', 'הוצאות'], ['k-tl', 'הכיוון לאורך השנה']]),
       chart: trendChart({ monthly: a.monthly, trends: a.trends, onPick: (m) => go('overview', { month: m }) }),
     });
     panel.append(monthFacts(a));
@@ -306,22 +348,28 @@ export function mountAnnual(container, params) {
   function monthFacts(a) {
     const ex = a.extremes;
     const st = a.incomeStability;
-    if (!ex && !st) return h('p', { class: 'empty-line an-mf-empty' }, 'החודש הרגיל, היקר והזול יופיעו אחרי 6 חודשים מלאים של נתונים.');
+    if (!ex && !st) return h('p', { class: 'empty-line an-mf-empty' }, 'החודש היקר והזול יופיעו אחרי 6 חודשים מלאים של נתונים.');
     const monthBtn = (m, why) => h('button', { type: 'button', class: 'an-mf-link', onclick: () => go('overview', { month: m.month }), title: `לסקירת ${monthLabel(m.month)}` },
       h('span', { class: 'an-mf-v' }, money(m.expenses, { decimals: 0 })),
       h('span', { class: 'an-mf-s' }, monthLabel(m.month), why ? [' · ', h('bdi', null, why)] : null));
     const items = [];
+    items.push(fact2('ממוצע לחודש', h('span', { class: 'an-mf-v' }, money(a.totals.avgMonthlyExpenses, { decimals: 0 })), h('span', { class: 'an-mf-s' }, 'ההוצאה בחודש, בממוצע')));
     if (ex) {
       const most = ex.most?.[0], least = ex.least?.[0];
-      items.push(fact2('חודש רגיל', h('span', { class: 'an-mf-v' }, money(ex.median, { decimals: 0 })), h('span', { class: 'an-mf-s' }, 'חציון ההוצאה החודשית')));
-      if (most) items.push(fact2('החודש היקר', monthBtn(most, most.driver ? `בעיקר ${most.driver.name}` : ''), null, 'up'));
-      if (least) items.push(fact2('החודש הזול', monthBtn(least, least.driver ? `פחות ${least.driver.name}` : ''), null, 'down'));
+      // "אחר" explains nothing, so it is never given as the reason
+      const why = most?.driver && most.driver.category !== 'other' && most.driver.name !== 'אחר' ? `בעיקר ${most.driver.name}` : '';
+      if (most) items.push(fact2('החודש היקר', monthBtn(most, why), null, 'up'));
+      if (least) items.push(fact2('החודש הזול', monthBtn(least, ''), null, 'down'));
     }
-    if (st) {
-      const LEVEL = { stable: 'יציבה', variable: 'משתנה מעט', irregular: 'לא סדירה' };
-      const odd = st.unusual?.length || 0;
-      items.push(fact2('ההכנסה', h('span', { class: 'an-mf-v' }, LEVEL[st.level] || '–'),
-        h('span', { class: 'an-mf-s' }, 'חודש רגיל: ', moneyText(st.median, { decimals: 0 }), odd ? ` · ${odd === 1 ? 'חודש חריג אחד' : `${intText(odd)} חודשים חריגים`}` : '')));
+    const inc = (a.monthly || []).filter((m) => m.covered !== false && (m.income || 0) > 0);
+    if (inc.length >= 2) {
+      const lo = inc.reduce((p, q) => (q.income < p.income ? q : p));
+      const hi = inc.reduce((p, q) => (q.income > p.income ? q : p));
+      // the word matches the two figures beside it: nearly double is never "a little"
+      const ratio = lo.income > 0 ? hi.income / lo.income : Infinity;
+      const level = ratio < 1.15 ? 'יציבה מחודש לחודש' : ratio < 1.5 ? 'משתנה מעט מחודש לחודש' : 'משתנה הרבה מחודש לחודש';
+      items.push(fact2('ההכנסה בחודש', h('span', { class: 'an-mf-v an-mf-range' }, money(lo.income, { decimals: 0 }), ' עד ', money(hi.income, { decimals: 0 })),
+        h('span', { class: 'an-mf-s' }, `הנמוכה ב${monthLabel(lo.month)}, הגבוהה ב${monthLabel(hi.month)}`, ` · ${level}`)));
     }
     return h('dl', { class: 'an-mfacts' }, items);
   }
@@ -331,109 +379,90 @@ export function mountAnnual(container, params) {
       h('dd', null, v, sub));
   }
 
-  /* ---------- 4. where the money went: categories + first vs last three months ---------- */
+  /* ---------- 5. where the money went in the year: the rows add up to the total ---------- */
+  const CAT_ROWS = 8;
   function categoriesPanel(a) {
     const cats = a.categories || [];
+    const total = R0(a.totals.expenses);
+    // Whole shekels that add up to the total: the smallest categories take the rounding.
+    const amt = new Map(cats.map((c) => [c.category, Math.round(c.total || 0)]));
+    let off = total - [...amt.values()].reduce((s, v) => s + v, 0);
+    for (let i = cats.length - 1; i >= 0 && off !== 0; i -= 1) {
+      const k = cats[i].category;
+      const step = Math.sign(off);
+      if (amt.get(k) + step < 0) continue;
+      amt.set(k, amt.get(k) + step);
+      off -= step;
+    }
+    // against the year before, per category (only when there is a full year before)
+    const vs = a.changes ? new Map(a.changes.categories.map((c) => [c.category, Math.round(c.diff)])) : null;
+    const vsCell = (d) => (vs ? h('td', { class: 'an-vs-cell' }, d == null ? '' : d === 0 ? h('span', { class: 'delta same' }, h('span', { class: 'delta-main' }, 'בלי שינוי'))
+      : h('span', { class: ['delta', d > 0 ? 'up' : 'down'] }, h('span', { class: 'delta-main' }, icon(d > 0 ? 'arrowUp' : 'arrowDown'), money(Math.abs(d), { decimals: 0 }), d > 0 ? ' יותר' : ' פחות'))) : null);
     let expanded = false;
     const tbody = h('tbody');
-    const growers = new Set(a.growers || []), shrinkers = new Set(a.shrinkers || []);
-    const fill = () => tbody.replaceChildren(...(expanded ? cats : cats.slice(0, 8)).map((c) => catRow(c, a, growers, shrinkers)));
+    const tfoot = h('tfoot');
+    const fill = () => {
+      const shown = expanded || cats.length <= CAT_ROWS + 1 ? cats : cats.slice(0, CAT_ROWS);
+      const rest = cats.slice(shown.length);
+      tbody.replaceChildren(...shown.map((c) => catRow(c, a, amt.get(c.category), vsCell(vs ? vs.get(c.category) ?? 0 : null))));
+      const restRow = rest.length ? h('tr', { class: 'cat-rest' },
+        h('td', { class: 'cat-cell' }, h('button', { class: 'link', type: 'button', onclick: () => { expanded = true; fill(); } }, `כל השאר: עוד ${intText(rest.length)} קטגוריות`)),
+        h('td', { class: 'num-col' }, money(rest.reduce((sum, c) => sum + amt.get(c.category), 0), { decimals: 0 })), h('td'),
+        vsCell(vs ? Math.round(a.totals.expenses) - Math.round(a.previous.expenses) - shown.reduce((sum, c) => sum + (vs.get(c.category) ?? 0), 0) : null), h('td')) : null;
+      tfoot.replaceChildren(...[restRow,
+        h('tr', { class: 'cat-total' }, h('th', { scope: 'row' }, 'סה״כ'), h('td', { class: 'num-col' }, money(total, { decimals: 0 })),
+          h('td', { class: 'num-col' }, money(a.totals.avgMonthlyExpenses, { decimals: 0 })),
+          vsCell(vs ? Math.round(a.totals.expenses) - Math.round(a.previous.expenses) : null),
+          h('td', null, expanded && cats.length > CAT_ROWS + 1 ? h('button', { class: 'link', type: 'button', onclick: () => { expanded = false; fill(); } }, 'הצג פחות') : null))].filter(Boolean));
+    };
     fill();
-    const more = cats.length > 8 ? h('button', { class: 'link', type: 'button' }, `הצג את כל ${cats.length} הקטגוריות`) : null;
-    more?.addEventListener('click', () => { expanded = !expanded; fill(); more.textContent = expanded ? 'הצג פחות' : `הצג את כל ${cats.length} הקטגוריות`; });
     return h('section', { class: 'panel cat-panel an-cats', 'aria-labelledby': 'an-cat-h' },
-      h('div', { class: 'panel-head' }, h('h2', { id: 'an-cat-h' }, 'לאן הלך הכסף')),
-      h('p', { class: 'panel-sub' }, 'הקו הקטן: כל חודש בתקופה, הישן מימין. "שינוי": שלושת החודשים האחרונים מול שלושת הראשונים, בממוצע לחודש ובלי עסקאות בתשלומים'),
-      cats.length ? h('table', { class: 'cat-table an-cat-table' },
-        h('thead', null, h('tr', null, h('th', null, 'קטגוריה'), h('th', { class: 'an-spark-cell' }, 'לפי חודש'), h('th', { class: 'num-col' }, 'בתקופה'), h('th', null, 'שינוי'), h('th', null, 'מגמה'))),
-        tbody) : h('p', { class: 'empty-line' }, 'אין הוצאות בתקופה.'),
-      more);
+      h('div', { class: 'panel-head' }, h('h2', { id: 'an-cat-h' }, 'לאן הלך הכסף בשנה')),
+      cats.length ? h('table', { class: 'grid-table cat-table an-cat-table' },
+        h('thead', null, h('tr', null, h('th', null, 'קטגוריה'), h('th', { class: 'num-col' }, 'בשנה'), h('th', { class: 'num-col' }, 'ממוצע לחודש'), vs ? h('th', { class: 'an-vs-cell' }, 'מול השנה הקודמת') : null, h('th', { class: 'an-spark-cell' }, 'חודש אחר חודש, הישן מימין'))),
+        tbody, tfoot) : h('p', { class: 'empty-line' }, 'אין הוצאות בתקופה.'));
   }
 
-  function catRow(c, a, growers, shrinkers) {
+  function catRow(c, a, shownTotal, vsCell) {
     const vals = (c.monthly || []).filter(isNum);
     const open = () => go('transactions', { category: c.category, from: a.from, to: a.to });
-    const q = c.quarters;
-    let change = h('span', { class: 'delta same' }, h('span', { class: 'delta-main' }, '–'), h('span', { class: 'delta-avg' }, 'מעט מדי חודשים'));
-    const noisy = q && isNum(q.pct) && Math.abs(q.pct) >= 10 && c.trend?.direction === 'flat';
-    if (noisy) {
-      // first vs last three months moved, but the line over all months did not: billing cycles or one-offs, not a habit
-      change = h('span', { class: 'delta same', title: 'שלושת החודשים בקצוות שונים, אבל אין מגמה לאורך כל התקופה' },
-        h('span', { class: 'delta-main' }, 'תנודתי, בלי מגמה'),
-        h('span', { class: 'delta-avg' }, 'מ-', money(q.firstAvg, { decimals: 0 }), ' ל-', money(q.lastAvg, { decimals: 0 }), ' בחודש'));
-    } else if (q && isNum(q.pct)) {
-      const up = q.pct > 0;
-      const same = Math.abs(q.pct) < 10;
-      change = h('span', { class: ['delta', same ? 'same' : up ? 'up' : 'down'] },
-        h('span', { class: 'delta-main' }, same ? 'כרגיל' : [icon(up ? 'arrowUp' : 'arrowDown'), `${up ? 'עלייה' : 'ירידה'} של `, h('bdi', { class: 'num' }, pctText(q.pct))]),
-        h('span', { class: 'delta-avg' }, 'מ-', money(q.firstAvg, { decimals: 0 }), ' ל-', money(q.lastAvg, { decimals: 0 }), ' בחודש'));
-    } else if (q) {
-      change = h('span', { class: 'delta new' }, h('span', { class: 'delta-main' }, 'חדש בתקופה'));
-    }
-    const tr = c.trend;
-    const flag = growers.has(c.category) ? h('span', { class: 'badge b-up an-flag' }, 'עולה בהדרגה') : shrinkers.has(c.category) ? h('span', { class: 'badge b-down an-flag' }, 'יורדת') : null;
+    const inside = c.category === 'other' && c.top?.length
+      ? h('span', { class: 'cat-inside' }, 'בעיקר: ', c.top.map((m, i) => [i ? ', ' : '', h('bdi', null, m.description)]),
+        h('span', { class: 'cat-sort' }, 'לחיצה פותחת את התנועות כדי לשייך אותן לקטגוריה'))
+      : null;
     const row = h('tr', { tabindex: '0', title: `תנועות בקטגוריה ${c.name} בתקופה` },
       h('td', { class: 'cat-cell' }, h('span', { class: 'cat-name' }, h('span', { class: 'swatch', style: { background: c.color || 'var(--ink-4)' } }), c.name || ''),
-        h('span', { class: 'cat-count' }, h('bdi', { class: 'num' }, `${c.share < 1 && c.share > 0 ? '<1' : Math.round(c.share)}%`), ' מההוצאות · ', c.count === 1 ? 'עסקה אחת' : `${intText(c.count)} עסקאות`)),
-      h('td', { class: 'an-spark-cell' }, vals.length >= 2 ? sparkline({ values: vals, kind: 'cat', height: 30, label: `${c.name}: הנמוך ${moneyText(Math.min(...vals), { decimals: 0 })}, הגבוה ${moneyText(Math.max(...vals), { decimals: 0 })} בחודש. לפי חודש, מהישן לחדש: ${vals.map((v) => moneyText(v, { decimals: 0 })).join(', ')}.` }) : null),
-      h('td', { class: 'num-col' }, money(c.total, { decimals: 0 }), h('span', { class: 'delta-avg an-avg' }, 'כ-', money(c.avgMonthly, { decimals: 0 }), ' בחודש')),
-      h('td', null, change),
-      h('td', { class: 'an-trend-cell' }, tr ? h('span', { class: ['an-trend', tr.direction] }, tr.direction === 'flat' ? null : icon(tr.direction === 'up' ? 'arrowUp' : 'arrowDown'), tr.label) : h('span', { class: 'rc-same' }, '–'), flag));
+        h('span', { class: 'cat-count' }, h('bdi', { class: 'num' }, `${c.share < 1 && c.share > 0 ? '<1' : Math.round(c.share)}%`), ' מההוצאות · ', c.count === 1 ? 'עסקה אחת' : `${intText(c.count)} עסקאות`),
+        inside),
+      h('td', { class: 'num-col' }, money(shownTotal ?? c.total, { decimals: 0 })),
+      h('td', { class: 'num-col an-avg-cell' }, money(c.avgMonthly, { decimals: 0 })),
+      vsCell,
+      h('td', { class: 'an-spark-cell' }, vals.length >= 2 ? sparkline({ values: vals, kind: 'cat', height: 30, label: `${c.name}: הנמוך ${moneyText(Math.min(...vals), { decimals: 0 })}, הגבוה ${moneyText(Math.max(...vals), { decimals: 0 })} בחודש. לפי חודש, מהישן לחדש: ${vals.map((v) => moneyText(v, { decimals: 0 })).join(', ')}.` }) : null));
     row.addEventListener('click', open);
     row.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
     return row;
   }
 
-  /* ---------- 5. what is already committed ahead: fixed charges, then instalments ---------- */
-  function fixedPanel(a) {
+  /* ---------- 6. what is already committed ahead: fixed charges and instalments, in one row ---------- */
+  function committedPanel(a) {
     const f = a.fixed;
-    const pc = f.priceChanges;
-    const q = f.quarters;
-    const toPrices = h('button', { class: 'btn small', type: 'button', onclick: () => go('annual', { end: end || undefined, tab: 'prices' }) }, icon('tag2'), 'מגמות המחירים');
-    return h('section', { class: 'panel an-fixed', 'aria-labelledby': 'an-fix-h' },
-      h('div', { class: 'panel-head' }, h('h2', { id: 'an-fix-h' }, 'התחייבויות קבועות'), h('span', { class: 'grow' }), toPrices),
-      h('div', { class: 'an-figs' },
-        fig('בחודש, לפי המחירים היום', money(f.monthlyNow, { decimals: 0 }), `${intText(f.count)} חיובים קבועים`),
-        fig('בשנה', money(f.yearlyNow, { decimals: 0 })),
-        q ? fig('בממוצע לחודש בתקופה', money(f.avgMonthly, { decimals: 0 }), ['בתחילתה ', moneyText(q.firstAvg, { decimals: 0 }), ', בסופה ', moneyText(q.lastAvg, { decimals: 0 })]) : null),
-      pc.items.length ? [
-        h('h3', { class: 'an-sub-h' }, 'שינויי מחיר בתקופה'),
-        h('ul', { class: 'rows an-moves' }, pc.items.map((x) => moveRow(x))),
-        h('p', { class: 'an-sum-line' }, 'סה״כ: ', h('strong', null, signed(pc.netYearly)), ' בשנה (התייקרויות ', money(pc.increasesYearly, { decimals: 0 }), ', הוזלות ', money(pc.decreasesYearly, { decimals: 0 }), ').'),
-      ] : h('p', { class: 'empty-line' }, 'אף חיוב קבוע לא שינה מחיר בתקופה.'));
-  }
-  function fig(k, v, sub) {
-    return h('div', { class: 'an-fig' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v), sub ? h('span', { class: 'an-fig-sub' }, sub) : null);
-  }
-  function moveRow(x) {
-    const up = x.yearly > 0;
-    return h('li', { class: 'an-move' },
-      avatarOf(x.description),
-      h('span', { class: 'an-move-name' }, h('bdi', null, x.description), h('span', { class: 'an-move-sub' }, 'מ-', h('bdi', { class: 'num' }, moneyText(x.from)), ' ל-', h('bdi', { class: 'num' }, moneyText(x.to)), x.date ? ` · ${dateLong(x.date)}` : '')),
-      h('span', { class: ['badge', up ? 'b-up' : 'b-down'] }, up ? 'התייקר ' : 'הוזל ', h('bdi', { class: 'num' }, pctText(x.pct))),
-      h('span', { class: 'amt-r' }, signed(x.yearly), h('span', { class: 'an-move-sub' }, ' בשנה')));
-  }
-
-  /* ---------- instalments still to pay ---------- */
-  function instalmentsPanel(a) {
     const ins = a.instalments;
-    const head = h('div', { class: 'panel-head' }, h('h2', { id: 'an-inst-h' }, 'תשלומים שעוד נשארו'));
-    if (!ins.count) return h('section', { class: 'panel an-inst', 'aria-labelledby': 'an-inst-h' }, head, h('p', { class: 'empty-line' }, 'אין עסקאות פתוחות בתשלומים.'));
-    const max = Math.max(1, ...ins.byMonth.map((m) => m.amount));
-    return h('section', { class: 'panel an-inst', 'aria-labelledby': 'an-inst-h' }, head,
+    const fig = (k, v, sub) => h('div', { class: 'an-fig' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v), sub ? h('span', { class: 'an-fig-sub' }, sub) : null);
+    return h('section', { class: 'panel an-commit', 'aria-labelledby': 'an-com-h' },
+      h('div', { class: 'panel-head' }, h('h2', { id: 'an-com-h' }, 'מה כבר מחויב קדימה'), h('span', { class: 'grow' }),
+        h('button', { class: 'btn small', type: 'button', onclick: () => go('recurring') }, icon('repeat'), 'לחיובים הקבועים'),
+        h('button', { class: 'btn small ghost', type: 'button', onclick: () => go('annual', { end: end || undefined, tab: 'prices' }) }, icon('tag2'), 'מה התייקר')),
       h('div', { class: 'an-figs' },
-        fig('נשאר לשלם', money(ins.remainingAmount, { decimals: 0 }), ins.lastDate ? ['האחרון ב-', dateLong(ins.lastDate)] : null),
-        fig('בחודש עכשיו', money(ins.monthlyNow, { decimals: 0 }), ins.count === 1 ? 'עסקה אחת' : `${intText(ins.count)} עסקאות`)),
-      h('ul', { class: 'rows an-plans' }, ins.plans.map((p) => h('li', null,
-        h('button', { type: 'button', class: 'row-btn mer-row', onclick: () => go('transactions', { ids: p.filter.ids.join(','), from_insight: `תשלומים: ${p.description}` }) },
-          h('span', { class: 'an-plan-prog', 'aria-hidden': 'true' }, h('span', { style: { width: `${(p.paid / p.of) * 100}%` } })),
-          h('span', { class: 'mer-name' }, h('span', { class: 'mer-line' }, h('bdi', null, p.description),
-            h('span', { class: 'mer-count' }, `שולמו ${p.paid} מתוך ${p.of} · `, money(p.monthly, { decimals: 'auto' }), ` לחודש · עוד ${p.remaining === 1 ? 'תשלום אחד' : `${p.remaining} תשלומים`}`))),
-          h('span', { class: 'amt-r' }, money(p.remainingAmount, { decimals: 0 })))))),
-      ins.byMonth.length ? h('div', { class: 'an-bymonth', role: 'list', 'aria-label': 'תשלומים לפי חודש' }, ins.byMonth.map((m) => h('div', { class: 'an-bm', role: 'listitem' },
-        h('span', { class: 'an-bm-m' }, monthLabel(m.month)),
-        h('span', { class: 'an-bm-bar', 'aria-hidden': 'true' }, h('span', { style: { width: `${Math.max(2, (m.amount / max) * 100)}%` } })),
-        h('span', { class: 'amt-r' }, money(m.amount, { decimals: 0 }))))) : null);
+        fig('חיובים קבועים, בכל חודש', money(f.monthlyNow, { decimals: 0 }), [f.count === 1 ? 'חיוב אחד' : `${intText(f.count)} חיובים`, ' · ', moneyText(f.yearlyNow, { decimals: 0 }), ' בשנה, לפי המחירים היום']),
+        fig('תשלומים שעוד נשארו', money(ins.remainingAmount || 0, { decimals: 0 }),
+          ins.count ? [ins.count === 1 ? 'עסקה אחת' : `${intText(ins.count)} עסקאות`, ins.lastDate ? ` · האחרון ב-${dateLong(ins.lastDate)}` : ''] : 'אין עסקאות פתוחות בתשלומים')),
+      ins.count ? h('details', { class: 'an-plans-more' }, h('summary', null, 'פירוט התשלומים'),
+        h('ul', { class: 'rows an-plans' }, ins.plans.map((p) => h('li', null,
+          h('button', { type: 'button', class: 'row-btn mer-row', onclick: () => go('transactions', { ids: p.filter.ids.join(','), from_insight: `תשלומים: ${p.description}` }) },
+            h('span', { class: 'an-plan-prog', 'aria-hidden': 'true' }, h('span', { style: { width: `${(p.paid / p.of) * 100}%` } })),
+            h('span', { class: 'mer-name' }, h('span', { class: 'mer-line' }, h('bdi', null, p.description),
+              h('span', { class: 'mer-count' }, `שולמו ${p.paid} מתוך ${p.of} · `, money(p.monthly, { decimals: 'auto' }), ` לחודש · עוד ${p.remaining === 1 ? 'תשלום אחד' : `${p.remaining} תשלומים`}`))),
+            h('span', { class: 'amt-r' }, money(p.remainingAmount, { decimals: 0 }))))))) : null);
   }
 
   /* =============================== price trends =============================== */
@@ -469,7 +498,7 @@ export function mountAnnual(container, params) {
         h('div', null, h('span', { class: 'k' }, 'הוזלות'), h('span', { class: 'v' }, money(-T.recurringDecreasesYearly, { sign: T.recurringDecreasesYearly ? 'always' : 'none', decimals: 0 })), h('span', { class: 'v-sub' }, 'בשנה')),
         h('div', null, h('span', { class: 'k' }, 'נטו לחיובים הקבועים'), h('span', { class: 'v' }, signed(T.recurringNetYearly)), h('span', { class: 'v-sub' }, 'בשנה')),
         h('div', null, h('span', { class: 'k' }, 'בתי עסק שהקנייה הממוצעת בהם השתנתה'), h('span', { class: 'v num' }, intText(merchantsMoved)), h('span', { class: 'v-sub' }, `מתוך ${intText(p.merchants.length)} קבועים`))),
-      h('p', { class: 'rc-explain an-explain' }, explainText(p)),
+      h('details', { class: 'an-how' }, h('summary', null, 'איך זה מחושב'), h('p', { class: 'rc-explain an-explain' }, explainText(p))),
       h('div', { class: 'an-prices' },
         h('div', { class: 'an-ranked' }, rankedPanel('התייקרו', p.increases, 'up', select), rankedPanel('הוזלו', p.decreases, 'down', select)),
         detailSlot),
@@ -524,7 +553,7 @@ export function mountAnnual(container, params) {
       facts = h('dl', { class: 'an-facts' },
         fact('עכשיו', [money(it.amount, { decimals: 'auto' }), ' לחיוב · ', money(it.yearlyCost, { decimals: 0 }), ' בשנה']),
         it.variable
-          ? fact('שינויי מחיר', it.levelChange ? ['הסכום הממוצע ', it.levelChange.pct > 0 ? 'עלה' : 'ירד', ' מכ-', money(it.levelChange.from, { decimals: 0 }), ' לכ-', money(it.levelChange.to, { decimals: 0 })] : 'חשבון שמשתנה לפי צריכה: לא מסמנים בו שינויי מחיר.')
+          ? fact('שינויי מחיר', it.levelChange ? ['הסכום הממוצע ', it.levelChange.pct > 0 ? 'עלה' : 'ירד', ' מכ-', money(it.levelChange.from, { decimals: 0 }), ' לכ-', money(it.levelChange.to, { decimals: 0 })] : 'הסכום משתנה בכל חיוב, ולכן לא מסמנים בו שינויי מחיר.')
           : fact('שינויי מחיר', it.changes.length ? h('ul', { class: 'an-facts-list' }, it.changes.map((c) => h('li', null, dateLong(c.date), ': מ-', money(c.from), ' ל-', money(c.to),
             ` (${c.to > c.from ? '+' : '−'}${pctText(c.pct)}, `, signed(c.yearly), ' בשנה)', c.confirmed ? '' : ' · עד כה חויב פעם אחת במחיר החדש', c.inWindow ? '' : ' · לפני התקופה'))) : 'המחיר לא השתנה בהיסטוריה שיש לנו.'));
     } else {
@@ -544,7 +573,7 @@ export function mountAnnual(container, params) {
         none: 'אין שינוי ברור בקנייה הממוצעת או במספר הביקורים.',
       };
       facts = h('dl', { class: 'an-facts' },
-        m.ticket ? fact('קנייה ממוצעת', ['מ-', money(m.ticket.from), ' ל-', money(m.ticket.to), ` (${m.ticket.pct > 0 ? '+' : m.ticket.pct < 0 ? '−' : ''}${pctText(m.ticket.pct)}) · חציון מ-`, money(m.ticket.medianFrom), ' ל-', money(m.ticket.medianTo)]) : null,
+        m.ticket ? fact('קנייה ממוצעת', ['מ-', money(m.ticket.from), ' ל-', money(m.ticket.to), ` (${m.ticket.pct > 0 ? '+' : m.ticket.pct < 0 ? '−' : ''}${pctText(m.ticket.pct)}) · הקנייה האמצעית מ-`, money(m.ticket.medianFrom), ' ל-', money(m.ticket.medianTo)]) : null,
         m.frequency ? fact('ביקורים בחודש', ['מ-', h('bdi', { class: 'num' }, m.frequency.from.toFixed(1)), ' ל-', h('bdi', { class: 'num' }, m.frequency.to.toFixed(1))]) : null,
         m.yearlyEffect ? fact('ההשפעה בשנה', ['מהקנייה הממוצעת ', signed(m.yearlyEffect.ticket), ' · ממספר הביקורים ', signed(m.yearlyEffect.frequency)]) : null,
         fact('מה השתנה', m.enoughData ? DRIVER[m.driver] : 'מעט מדי ביקורים בתחילת התקופה או בסופה כדי להשוות.'));
@@ -567,7 +596,7 @@ export function mountAnnual(container, params) {
         h('tbody', null, p.recurring.map((r) => {
           // The server's latestChange: the same definition the חיובים קבועים screen shows.
           const last = r.latestChange;
-          const state2 = r.variable ? h('span', { class: 'rc-same' }, 'משתנה לפי צריכה')
+          const state2 = r.variable ? h('span', { class: 'rc-same' }, 'סכום משתנה')
             : last ? h('span', { class: ['badge', last.to > last.from ? 'b-up' : 'b-down'] }, last.to > last.from ? 'התייקר ב-' : 'הוזל ב-', h('bdi', { class: 'num' }, pctText(last.pct)), ` ב${monthLabel(String(last.date).slice(0, 7))}`)
               : h('span', { class: 'rc-same' }, 'ללא שינוי בתקופה');
           return h('tr', null,
@@ -581,18 +610,26 @@ export function mountAnnual(container, params) {
 
   function merchantsTable(p, select) {
     const DRIVER = { ticket: 'הקנייה הממוצעת השתנתה', frequency: 'מספר הביקורים השתנה', both: 'גם וגם', none: 'אין שינוי ברור' };
+    const few = p.merchants.filter((m) => !m.enoughData);
     return h('section', { class: 'panel an-ptable', 'aria-labelledby': 'an-mer-h' },
       h('div', { class: 'panel-head' }, h('h2', { id: 'an-mer-h' }, 'בתי עסק שחוזרים אליהם'), h('span', { class: 'sub' }, `לפחות ${p.rules.minVisits} ביקורים ב-${p.rules.minMonths} חודשים שונים, בלי תשלומים והחזרים`)),
-      p.merchants.length ? h('table', { class: 'grid-table an-table' },
+      p.merchants.length ? [table(p.merchants.filter((m) => m.enoughData)),
+        few.length ? h('details', { class: 'an-few' },
+          h('summary', null, few.length === 1 ? 'עוד בית עסק אחד, עם מעט מדי ביקורים כדי להשוות' : `עוד ${intText(few.length)} בתי עסק, עם מעט מדי ביקורים כדי להשוות`),
+          table(few)) : null] : h('p', { class: 'empty-line' }, 'עוד אין בית עסק עם מספיק ביקורים.'));
+    function table(list) {
+      if (!list.length) return h('p', { class: 'empty-line' }, 'עוד אין בית עסק עם מספיק ביקורים כדי להשוות את תחילת התקופה לסופה.');
+      return h('table', { class: 'grid-table an-table' },
         h('thead', null, h('tr', null, h('th', null, h('span', { class: 'th-av' }, 'בית עסק')), h('th', { class: 'num-col' }, 'ביקורים'), h('th', null, 'ביקורים בחודש'), h('th', null, 'קנייה ממוצעת'), h('th', null, 'מה השתנה'))),
-        h('tbody', null, p.merchants.map((m) => h('tr', null,
+        h('tbody', null, list.map((m) => h('tr', null,
           h('td', null, itemButton(m.key, select, [avatarOf(m.description, { size: 'av-sm' }), h('bdi', null, m.description)], `${m.description}: הצגת הקנייה הממוצעת לפי חודש`)),
           h('td', { class: 'num-col' }, h('bdi', { class: 'num' }, intText(m.visits))),
           h('td', null, m.frequency ? ['מ-', h('bdi', { class: 'num' }, m.frequency.from.toFixed(1)), ' ל-', h('bdi', { class: 'num' }, m.frequency.to.toFixed(1))] : '–'),
           h('td', null, m.ticket ? ['מ-', money(m.ticket.from, { decimals: 0 }), ' ל-', money(m.ticket.to, { decimals: 0 })] : '–'),
           h('td', null, !m.enoughData ? h('span', { class: 'rc-same' }, 'מעט מדי ביקורים להשוואה')
             : m.driver === 'none' ? h('span', { class: 'rc-same' }, DRIVER.none)
-              : h('span', { class: ['badge', (m.yearlyEffect?.total ?? 0) > 0 ? 'b-up' : 'b-down'] }, DRIVER[m.driver])))))) : h('p', { class: 'empty-line' }, 'עוד אין בית עסק עם מספיק ביקורים.'));
+              : h('span', { class: ['badge', (m.yearlyEffect?.total ?? 0) > 0 ? 'b-up' : 'b-down'] }, DRIVER[m.driver]))))));
+    }
   }
 
   offs.push(on('data-changed', load));

@@ -187,6 +187,8 @@ export function detectRecurring(ds) {
       history, variable, changes, priceChange,
       ids: list.map((r) => r.id),
       lastId: lastRow.id,
+      // where the charge lands: straight from the bank, or on a card (and so inside a card bill)
+      accountId: lastRow.accountId, accountType: lastRow.accountType,
     });
   }
   out.sort((a, b) => b.yearlyCost - a.yearlyCost || (a.merchantKey < b.merchantKey ? -1 : 1));
@@ -333,9 +335,11 @@ export function computeUpcoming(ds, recurring, days = 31) {
 
 /**
  * projected = spent so far + known recurring/instalments still due this month
- *           + discretionary pace x remaining days.
- * Pace blends this month's discretionary daily rate with the 3-month historical rate,
- * weighted by how far into the month we are. Range from historical variability.
+ *           + what usually still goes out in the days that are left.
+ * "Usually" is like for like: the discretionary spending of the SAME remaining days in the (up to)
+ * three previous months, scaled by how this month runs so far against the same days of those months
+ * (the further into the month, the more this month counts). A month does not spend evenly, so a
+ * daily average over the whole month would overshoot. Range from historical variability.
  * @returns {{projected, low, high, spent, known, avg3m}|null} agorot
  */
 export function computeForecast(ds, recurring) {
@@ -371,16 +375,24 @@ export function computeForecast(ds, recurring) {
   }
 
   const hist = baselineMonths(ds, month, 3).map((m) => {
-    let d = 0;
-    for (const r of ds.byMonth.get(m) || []) if (r.contrib?.type === 'expense' && isDiscretionary(r)) d += r.contrib.value;
-    return { daily: Math.max(0, d) / daysInMonth(m), total: Math.max(0, d) };
+    let sofar = 0;
+    let rest = 0;
+    for (const r of ds.byMonth.get(m) || []) {
+      if (r.contrib?.type !== 'expense' || !isDiscretionary(r)) continue;
+      if (Number(r.date.slice(8, 10)) > day) rest += r.contrib.value; else sofar += r.contrib.value;
+    }
+    return { sofar: Math.max(0, sofar), rest: Math.max(0, rest), total: Math.max(0, sofar + rest) };
   });
-  const curDaily = discSoFar / day;
   const w = day / dim;
-  const histDaily = hist.length ? hist.reduce((s, h) => s + h.daily, 0) / hist.length : null;
-  const rate = histDaily == null ? curDaily : w * curDaily + (1 - w) * histDaily;
   const remaining = dim - day;
-  const projected = spent + known + rate * remaining;
+  let paceRest = (discSoFar / day) * remaining;   // no history yet: this month's own daily rate
+  if (hist.length) {
+    const histSoFar = hist.reduce((s, h) => s + h.sofar, 0) / hist.length;
+    const histRest = hist.reduce((s, h) => s + h.rest, 0) / hist.length;
+    const factor = histSoFar > 0 ? Math.min(1.5, Math.max(0.6, discSoFar / histSoFar)) : 1;
+    paceRest = histRest * (w * factor + (1 - w));
+  }
+  const projected = spent + known + paceRest;
 
   let cv = 0.15;
   if (hist.length >= 2) {
@@ -388,7 +400,7 @@ export function computeForecast(ds, recurring) {
     const sd = Math.sqrt(hist.reduce((s, h) => s + (h.total - mean) ** 2, 0) / hist.length);
     if (mean > 0) cv = Math.min(0.5, Math.max(0.08, sd / mean));
   }
-  const margin = rate * remaining * cv + known * 0.03 + spent * 0.01;
+  const margin = paceRest * cv + known * 0.03 + spent * 0.01;
   const totalsHist = baselineMonths(ds, month, 3).map((m) => monthTotals(ds, m).expenses);
   const r10 = (x) => Math.round(x / 1000) * 1000; // round to 10 ILS (in agorot)
   return {
@@ -433,7 +445,37 @@ export function computeSummary(ds, month) {
     monthSpend: a.type === 'card' ? toILS(monthTotals(ds, month, { accountId: a.id }).expenses) : null,
   }));
 
+  // "A normal month": the average of the (up to) three full months before this one. For the running
+  // month every comparison is like for like: the same days of those months (`...ToDate`).
+  const base = baselineMonths(ds, month, 3);
+  const baseFull = base.map((m) => monthTotals(ds, m));
+  const baseToDate = isCurrentMonth ? base.map((m) => monthTotals(ds, m, { uptoDay: dayOfMonth })) : baseFull;
+  const avgOf = (arr, f) => Math.round(arr.reduce((s, x) => s + f(x), 0) / arr.length);
+  const catAmount = (t, cat) => Math.max(0, t.byCat.get(cat)?.amount || 0);
+  const normal = base.length ? {
+    months: [...base].sort(),
+    income: toILS(avgOf(baseFull, (t) => t.income)), expenses: toILS(avgOf(baseFull, (t) => t.expenses)),
+    incomeToDate: toILS(avgOf(baseToDate, (t) => t.income)), expensesToDate: toILS(avgOf(baseToDate, (t) => t.expenses)),
+  } : null;
+
+  // A category with a bill that comes every second month (VAT, water) swings between months by
+  // itself: the view says so instead of calling it "more" or "less" than usual.
+  const recurring = detectRecurring(ds);
+  const bimonthly = new Map(recurring.filter((r) => r.cadence === 'bimonthly').map((r) => [r.merchantKey, r.description]));
+  const swingCats = new Map();   // category -> { name of the bill, charged: it came in this month }
+  for (const m of [month, ...base]) {
+    for (const r of ds.byMonth.get(m) || []) {
+      if (r.contrib?.type !== 'expense' || !bimonthly.has(r.merchantKey)) continue;
+      // the running month is compared day for day: a bill later in a base month is on neither side
+      if (isCurrentMonth && m !== month && Number(r.date.slice(8, 10)) > dayOfMonth) continue;
+      const sw = swingCats.get(r.contrib.category) || { name: bimonthly.get(r.merchantKey), charged: false };
+      if (m === month) sw.charged = true;
+      swingCats.set(r.contrib.category, sw);
+    }
+  }
+
   // Categories
+  const topOfCat = topMerchantsByCategory(ds, month);
   const byCategory = [];
   for (const [cat, c] of cur.byCat) {
     if (c.amount <= 0) continue;
@@ -444,6 +486,9 @@ export function computeSummary(ds, month) {
       amount: toILS(c.amount),
       prevAmount: toILS(Math.max(0, prevFull.byCat.get(cat)?.amount || 0)),
       avg3m: avg == null ? null : toILS(avg),
+      avgToDate: base.length ? toILS(avgOf(baseToDate, (t) => catAmount(t, cat))) : null,
+      top: topOfCat.get(cat) || [],
+      bimonthly: swingCats.get(cat) || null,
       count: c.count,
     });
   }
@@ -482,7 +527,6 @@ export function computeSummary(ds, month) {
     monthly.push({ month: m, income: toILS(t.income), expenses: toILS(t.expenses) });
   }
 
-  const recurring = detectRecurring(ds);
   let forecast = null;
   let upcoming = [];
   if (isCurrentMonth) {
@@ -507,10 +551,36 @@ export function computeSummary(ds, month) {
       upcomingCardCharges: toILS(upcomingCardChargesTotal(ds)),
       accounts,
     },
+    normal,
     byCategory, daily, monthly, forecast, upcoming,
     topMerchants: topMerchants(ds, month),
   };
 }
+
+/** The (up to 3) biggest merchants of every category among `rows`: Map(category -> [{description, amount ILS}]). */
+export function topMerchantsOf(rows, limit = 3) {
+  const cats = new Map();
+  for (const r of rows) {
+    if (r.contrib?.type !== 'expense') continue;
+    const cat = r.contrib.category;
+    if (!cats.has(cat)) cats.set(cat, new Map());
+    const g = cats.get(cat).get(r.merchantKey) || { amount: 0, names: new Map() };
+    g.amount += r.contrib.value;
+    g.names.set(r.description, (g.names.get(r.description) || 0) + 1);
+    cats.get(cat).set(r.merchantKey, g);
+  }
+  const out = new Map();
+  for (const [cat, groups] of cats) {
+    out.set(cat, [...groups.entries()].filter(([, g]) => g.amount > 0)
+      .sort((a, b) => b[1].amount - a[1].amount || (a[0] < b[0] ? -1 : 1)).slice(0, limit)
+      .map(([, g]) => ({
+        description: [...g.names.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0],
+        amount: toILS(g.amount),
+      })));
+  }
+  return out;
+}
+const topMerchantsByCategory = (ds, month) => topMerchantsOf(ds.byMonth.get(month) || []);
 
 export function topMerchants(ds, month, limit = 8) {
   const groups = new Map();

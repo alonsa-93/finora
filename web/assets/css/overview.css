@@ -400,3 +400,32 @@ button.att-row:hover { background: var(--glass-strong); transform: translateX(-2
 @media (max-width: 760px) { .ov-sum { grid-template-columns: minmax(0, 1fr); } .odt-s { display: none; } }
 @media (prefers-reduced-motion: reduce) { button.att-row:hover { transform: none; } .odt-ico { transition: none; } }
 @media (forced-colors: active) { .hp-fill { forced-color-adjust: none; background: Highlight; } .hp-bar { border: 1px solid CanvasText; } }
+
+/* ---------- the month card and "where the money went" (overview.js) ---------- */
+.ov-top.one { grid-template-columns: minmax(0, 1fr); }
+.ov-month .hero-sentence strong.up, .ov-month .hero-sentence strong.down { white-space: nowrap; }
+.ov-month .hero-forecast { margin-top: 6px; font-size: var(--t-md); color: var(--on-coral); }
+.ov-month .hero-stat:nth-child(3) { display: grid; }   /* the normal month: always in view, it is what everything is weighed against */
+.hero-note { margin-top: 10px; font-size: var(--t-xs); color: var(--on-coral-2); line-height: 1.5; }
+.cat-panel .grid-table td { white-space: normal; }
+.cat-panel .cat-cell { width: 34%; min-width: 150px; }
+.cat-inside { display: block; margin-inline-start: 19px; margin-top: 2px; font-size: var(--t-xs); color: var(--ink-2); line-height: 1.5; }
+.cat-sort { color: var(--ink-3); }
+.cat-table tfoot td, .cat-table tfoot th { height: 40px; padding: 6px 12px; border-bottom: 0; font-size: var(--t-sm); }
+.cat-table tfoot .cat-rest td { border-top: 1px solid var(--rule); color: var(--ink-2); }
+.cat-table tfoot .cat-total > * { border-top: 2px solid var(--rule-strong); font-weight: 700; color: var(--ink); text-align: start; }
+.cat-table .delta-avg { white-space: nowrap; }
+.ov-where { align-items: stretch; }
+.cat-panel .bar-cell { width: 32%; min-width: 120px; }
+.cat-panel .cat-cell { width: auto; min-width: 190px; }
+.cat-sort { display: block; }
+.cat-panel .bar-cell { width: 26%; }
+.cat-panel .cat-cell { min-width: 230px; }
+.ov-month .hero-actions { margin-top: 0; }
+.mer-name > .mer-bar { justify-self: stretch; }   /* the bar fills its row (the shared "start" rule collapsed it to nothing) */
+/* the month's card beside a taller ledger: the text starts under the tag, the spare room goes above the buttons */
+.ov-month .hero-label { margin-top: 0; }
+.ov-month .hero-actions { margin-top: auto; padding-top: 18px; }
+.delta-why { font-size: var(--t-xs); color: var(--ink-2); }
+.ov-top { align-items: start; }
+.ov-main { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
