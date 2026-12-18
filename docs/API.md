@@ -120,11 +120,14 @@ Institutions supported by the scraper library.
 ```json
 [{ "id": 1, "companyId": "max", "companyName": "מקס", "type": "card", "nickname": "מקס שלי",
    "createdAt": "…", "lastSyncAt": "…", "lastStatus": "ok", "lastError": null,
-   "needsCodeLogin": false }]
+   "needsCodeLogin": false, "siteProblem": false }]
 ```
 `lastStatus`: `"never" | "ok" | "error"`. `lastError` is a Hebrew user-facing string.
 `needsCodeLogin`: the site asked for a one-time code (SMS). Automatic syncs skip the connection
 (each attempt would send another SMS) until one interactive sync succeeds.
+`siteProblem`: the last sync stopped before the login details were typed (the site's login page
+changed, is down or shows a bot check). Nothing was sent, it does not count toward the lockout, and
+re-typing the details will not help; the UI offers "sync" first.
 
 ### POST /api/connections
 `{ "companyId": "max", "nickname": "מקס שלי", "credentials": { "username": "…", "password": "…" } }`

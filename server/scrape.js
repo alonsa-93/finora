@@ -2,7 +2,7 @@
 // (sync-worker.js). Read-only: it only calls israeli-bank-scrapers' scrape().
 import { launchScrapeBrowser } from './browser.js';
 import { scrub } from './errors.js';
-import { wrapLoginForCodes } from './login-wait.js';
+import { wrapLoginForCodes, trackCredentialsSent } from './login-wait.js';
 
 export const CONNECTION_TIMEOUT_MS = 8 * 60 * 1000;
 
@@ -29,7 +29,9 @@ const secretsOf = (credentials) => Object.values(credentials || {}).filter((v) =
  *   interactive?: boolean (visible window; the user types a one-time code into the site itself),
  *   profileDir?: string (this connection's persistent browser profile, so the site recognises the device),
  *   onBrowser?: (pid) => void, signal?: AbortSignal }} job
- * @returns {Promise<{ success, accounts?, errorType?, errorMessage?, loggedIn }>} errorMessage is scrubbed.
+ * @returns {Promise<{ success, accounts?, errorType?, errorMessage?, loggedIn, credentialsSent }>} errorMessage
+ *   is scrubbed. credentialsSent is false only when the scrape certainly stopped before the login
+ *   details were typed (see login-wait.trackCredentialsSent); true or null otherwise.
  */
 export async function runScrape(job) {
   const secrets = secretsOf(job.credentials);
@@ -37,6 +39,8 @@ export async function runScrape(job) {
   let scraper = null;
   let session = null;
   let loggedIn = false;
+  // Nothing can be sent before the scraper exists (browser launch); from then on the tracker decides.
+  let credentialsSent = () => false;
   let result;
   try {
     if (job.signal?.aborted) throw new Error('aborted');
@@ -58,6 +62,7 @@ export async function runScrape(job) {
       // A visible login window takes the size of the window instead of a fixed 1024x768 viewport.
       ...(job.interactive ? { viewportSize: { width: 1100, height: 800 } } : {}),
     });
+    credentialsSent = trackCredentialsSent(scraper);
     wrapLoginForCodes(scraper, { companyId: job.companyId, interactive: !!job.interactive });
     scraper.onProgress((_company, payload) => {
       if (payload?.type === 'LOGIN_SUCCESS') loggedIn = true;
@@ -81,5 +86,6 @@ export async function runScrape(job) {
     errorType: String(result?.errorType || 'GENERIC'),
     errorMessage: scrub(result?.errorMessage, secrets),
     loggedIn,
+    credentialsSent: credentialsSent(),
   };
 }

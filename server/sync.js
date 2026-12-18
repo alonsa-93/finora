@@ -133,6 +133,9 @@ async function syncRealConnection(item, { interactive = false } = {}) {
   // Lockout protection: a wrong/blocked login stops all retries at once; any other failure that
   // happened without a confirmed login (unknown login result, login-page timeout, ...) counts
   // toward MAX_FAIL_STREAK, after which retries stop too. Only re-saving credentials resumes.
+  // A scrape that certainly stopped before the details were typed (the site's login page changed,
+  // is down or shows a bot check) sent nothing: it does not count, and says so instead of blaming
+  // the details.
   const fail = (code, message, { attemptedLogin = false, loggedIn = false } = {}) => {
     let streak = conn.fail_streak || 0;
     // A one-time-code request, or a visible login the user did not finish, is not a bad password:
@@ -227,8 +230,10 @@ async function syncRealConnection(item, { interactive = false } = {}) {
       setSetting(db, liteKey, '1');
       log.info(`sync company=${conn.company_id} light loading off after a failure`);
     }
-    log.warn(`sync connection=${conn.id} company=${conn.company_id} failed type=${t.code} after=${secs()} detail="${scrub(result?.errorMessage)}"`);
-    fail(t.code, t.message, { attemptedLogin: true, loggedIn });
+    const sent = result?.credentialsSent !== false; // unknown counts as sent
+    const pageDown = !sent && ['GENERIC', 'TIMEOUT'].includes(t.code);
+    log.warn(`sync connection=${conn.id} company=${conn.company_id} failed type=${t.code} after=${secs()} details_sent=${sent ? 'yes' : 'no'} detail="${scrub(result?.errorMessage)}"`);
+    fail(pageDown ? 'LOGIN_PAGE_UNAVAILABLE' : t.code, pageDown ? ERROR_MESSAGES.LOGIN_PAGE_UNAVAILABLE : t.message, { attemptedLogin: sent, loggedIn });
     return;
   }
 

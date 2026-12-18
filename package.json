@@ -1,6 +1,6 @@
 {
   "name": "finora",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "description": "Finora - All your money. One clear picture. A local-only personal finance dashboard for Israeli banks and credit cards",
   "author": "Finora",
@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "express": "5.3.0",
-    "israeli-bank-scrapers": "6.13.0",
+    "israeli-bank-scrapers": "6.13.3",
     "puppeteer-core": "25.17.0"
   },
   "devDependencies": {

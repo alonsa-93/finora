@@ -6,6 +6,7 @@ import { todayISO, monthOf, addMonths } from './dates.js';
 import { randomBytes } from 'node:crypto';
 import { CATEGORY_BY_ID, CATEGORIES, GROUP_BY_ID, normalizeDescription } from './categories.js';
 import { tx, getSetting } from './db.js';
+import { ERROR_MESSAGES } from './errors.js';
 import { lensRows, LENSES } from './business.js';
 
 export function accountName(companyId, last4) {
@@ -18,6 +19,8 @@ export function connectionOut(c) {
     id: c.id, companyId: c.company_id, companyName: meta.name, type: meta.type, nickname: c.nickname,
     createdAt: c.created_at, lastSyncAt: c.last_sync_at, lastStatus: c.last_status, lastError: c.last_error,
     needsCodeLogin: !!c.needs_code_login,
+    // The last sync stopped before the login details were typed: retrying helps, re-typing does not.
+    siteProblem: c.last_status === 'error' && c.last_error === ERROR_MESSAGES.LOGIN_PAGE_UNAVAILABLE,
   };
 }
 

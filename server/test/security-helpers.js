@@ -27,17 +27,22 @@ export function isolateDataDir() {
 // The scraper stub: every scrape() call is delegated to globalThis.__mcScrape(credentials, emit)
 // where emit(type) fires a progress event (e.g. 'LOGIN_SUCCESS'). Calls are recorded in
 // globalThis.__mcScrapeCalls. SCRAPERS is intentionally not exported, so companies.js uses its
-// static fallback list.
+// static fallback list. With globalThis.__mcLoginHooks set, the stub also has the library's shared
+// login methods, and the behaviour gets the scraper as a third argument: calling its fillInputs()
+// stands for "the login details were typed".
 const SCRAPER_STUB = `
 export function createScraper(options) {
   let cb = null;
+  const hooks = globalThis.__mcLoginHooks
+    ? { async login() {}, getLoginOptions() { return {}; }, async fillInputs() {} } : {};
   return {
+    ...hooks,
     onProgress(fn) { cb = fn; },
     async scrape(credentials) {
       globalThis.__mcScrapeCalls = globalThis.__mcScrapeCalls || [];
       globalThis.__mcScrapeCalls.push({ companyId: options.companyId, credentials: { ...credentials } });
       const fn = globalThis.__mcScrape || (async () => ({ success: false, errorType: 'GENERIC', errorMessage: 'stub' }));
-      return fn(credentials, (type) => { if (cb) cb(options.companyId, { type }); });
+      return fn(credentials, (type) => { if (cb) cb(options.companyId, { type }); }, this);
     },
     async terminate() {},
   };

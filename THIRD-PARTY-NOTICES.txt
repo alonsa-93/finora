@@ -1331,7 +1331,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------
-israeli-bank-scrapers@6.13.0  (MIT)
+israeli-bank-scrapers@6.13.3  (MIT)
 https://github.com/eshaham/israeli-bank-scrapers#readme
 
 MIT License

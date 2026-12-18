@@ -57,6 +57,8 @@ export const ERROR_MESSAGES = {
   WINDOW_CLOSED: 'חלון ההתחברות נסגר לפני שההתחברות הסתיימה. אפשר לנסות שוב.',
   CODE_TIMEOUT: 'ההתחברות בחלון לא הושלמה בזמן. אפשר לנסות שוב.',
   GENERIC: 'המשיכה נכשלה בגלל תקלה באתר של המוסד. נסה שוב מאוחר יותר.',
+  // The scrape stopped before the login details were typed (sync.js): never about the details.
+  LOGIN_PAGE_UNAVAILABLE: 'לא הצלחנו להגיע לדף הכניסה של האתר: ייתכן שהוא השתנה, בתחזוקה או חוסם כניסה אוטומטית. פרטי ההתחברות לא נשלחו, כך שאין סיכון לחסימה ואין צורך לעדכן אותם. אפשר לנסות שוב מאוחר יותר.',
 };
 
 /** Map a scraper result / thrown error to { code, message } (Hebrew). */

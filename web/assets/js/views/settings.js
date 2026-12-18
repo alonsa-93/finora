@@ -126,7 +126,9 @@ export function mountSettings(container, params) {
     syncBtn.addEventListener('click', () => startSync(c.id));
     const rm = h('button', { class: 'btn small ghost danger', type: 'button', disabled: busy, dataset: { focusKey: `rm-${c.id}` }, 'aria-label': `הסרת ${c.nickname || c.companyName}` }, icon('trash'), 'הסרה');
     rm.addEventListener('click', () => removeConnection(c));
-    const failed = c.lastStatus === 'error' || (running && live?.state === 'error');
+    // A failure that is not about the details (the site's login page was out of reach) keeps
+    // "sync" as the first action instead of pointing at the details.
+    const failed = (c.lastStatus === 'error' || (running && live?.state === 'error')) && !c.siteProblem;
     const edit = h('button', { class: ['btn small', failed ? '' : 'ghost'], type: 'button', disabled: busy, dataset: { focusKey: `edit-${c.id}` }, 'aria-label': `עדכון פרטי ההתחברות של ${c.nickname || c.companyName}` },
       icon('lock'), failed ? 'עדכון פרטי התחברות' : 'עריכה');
     edit.addEventListener('click', () => (c.companyId === 'gsheet' ? openSheetLinkDialog(c) : openEditConnectionDialog(c)));

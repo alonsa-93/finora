@@ -93,7 +93,7 @@ test('secrets: credential values never appear in API responses (incl. errors)', 
   connId = created.json.id;
   assertNoSecret(created.text, 'POST /api/connections response');
   assert.deepEqual(Object.keys(created.json).sort(),
-    ['companyId', 'companyName', 'createdAt', 'id', 'lastError', 'lastStatus', 'lastSyncAt', 'needsCodeLogin', 'nickname', 'type']);
+    ['companyId', 'companyName', 'createdAt', 'id', 'lastError', 'lastStatus', 'lastSyncAt', 'needsCodeLogin', 'nickname', 'siteProblem', 'type']);
 
   // Stored blob is AES-GCM sealed and bound to its row; decrypts to exactly what was sent.
   const row = connRow(connId);
@@ -251,6 +251,44 @@ test('lockout: after 3 consecutive failed logins the connection stops retrying u
   assert.equal(connRow(id).fail_streak, 0);
   assert.equal(await runSync(id, async () => ({ success: true, accounts: [] })), 1, 'resumed after re-save');
   assert.equal(connRow(id).last_status, 'ok');
+});
+
+test('lockout: a failure before the login details were typed never counts and does not blame the details', { skip }, async () => {
+  const id = (await createConnection('site-down')).json.id;
+  globalThis.__mcLoginHooks = true;
+  try {
+    // The site's login page changed: the scraper gives up while waiting for it.
+    const pageGone = async () => ({ success: false, errorType: 'GENERIC', errorMessage: 'Waiting for selector `.personal-area` failed' });
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(await runSync(id, pageGone), 1, `attempt ${i} still reaches the scraper`);
+      assert.equal(connRow(id).fail_streak, 0);
+      assert.equal(connRow(id).needs_credentials, 0, 'never paused');
+      assert.equal(connRow(id).last_error, errors.ERROR_MESSAGES.LOGIN_PAGE_UNAVAILABLE);
+    }
+    const listed = (await get('/api/connections')).json.find((c) => c.id === id);
+    assert.equal(listed.lastStatus, 'error');
+    assert.equal(listed.siteProblem, true);
+    // A timeout before the form is the same thing.
+    await runSync(id, async () => ({ success: false, errorType: 'TIMEOUT', errorMessage: 'navigation timeout' }));
+    assert.equal(connRow(id).last_error, errors.ERROR_MESSAGES.LOGIN_PAGE_UNAVAILABLE);
+    assert.equal(connRow(id).fail_streak, 0);
+    // Once the details were typed, an unknown result counts as before.
+    const typedThenFailed = async (_c, _emit, scraper) => { await scraper.fillInputs(); return { success: false, errorType: 'GENERIC', errorMessage: 'unknown login result' }; };
+    for (let i = 1; i <= 3; i++) {
+      assert.equal(await runSync(id, typedThenFailed), 1);
+      assert.equal(connRow(id).fail_streak, i);
+    }
+    assert.equal(connRow(id).needs_credentials, 1, 'paused after 3 submitted logins');
+    assert.equal(connRow(id).last_error, errors.ERROR_MESSAGES.PAUSED_AFTER_FAILURES);
+    assert.equal((await get('/api/connections')).json.find((c) => c.id === id).siteProblem, false);
+    // A wrong password stops at once, wherever the tracker stands.
+    const other = (await createConnection('site-down-2')).json.id;
+    await runSync(other, async () => ({ success: false, errorType: 'INVALID_PASSWORD', errorMessage: '' }));
+    assert.equal(connRow(other).needs_credentials, 1);
+    assert.equal(connRow(other).last_error, errors.ERROR_MESSAGES.INVALID_PASSWORD);
+  } finally {
+    globalThis.__mcLoginHooks = false;
+  }
 });
 
 test('lockout: a confirmed login resets the failure streak', { skip }, async () => {

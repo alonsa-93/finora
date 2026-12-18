@@ -37,6 +37,44 @@ export async function matchLoginResult(possibleResults, url, page) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The prototype (or the object itself) that defines a method, or null. */
+function ownerOf(obj, name) {
+  for (let o = obj; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+    if (Object.prototype.hasOwnProperty.call(o, name)) return o;
+  }
+  return null;
+}
+
+/**
+ * Could the login details have reached the site? The library opens the login page, waits until it is
+ * ready, and only then types the details (fillInputs) and submits them. A scrape that fails before
+ * that point - the page changed, is down, or shows a bot check - has sent nothing, so it can never
+ * lock the account and is not about the details at all.
+ * @param scraper an israeli-bank-scrapers scraper instance
+ * @returns {() => boolean|null} false: the login form was never reached; true: the details were typed
+ *   or submitted (whatever happened next); null: unknown - a scraper with a login of its own - which
+ *   callers must treat as sent.
+ */
+export function trackCredentialsSent(scraper) {
+  const login = ownerOf(scraper, 'login');
+  if (typeof scraper?.getLoginOptions !== 'function' || typeof scraper?.fillInputs !== 'function'
+    || !login || login !== ownerOf(scraper, 'fillInputs')) return () => null;
+  let sent = false;
+  const fill = scraper.fillInputs.bind(scraper);
+  scraper.fillInputs = (...args) => { sent = true; return fill(...args); };
+  const original = scraper.getLoginOptions.bind(scraper);
+  scraper.getLoginOptions = (credentials) => {
+    const opts = original(credentials);
+    // A login that posts the details itself (Max, through the site's web API) instead of a button.
+    if (typeof opts?.submitButtonSelector === 'function') {
+      const submit = opts.submitButtonSelector;
+      opts.submitButtonSelector = (...args) => { sent = true; return submit(...args); };
+    }
+    return opts;
+  };
+  return () => sent;
+}
+
 /**
  * @param scraper an israeli-bank-scrapers scraper instance (BaseScraperWithBrowser)
  * @param {{ companyId: string, interactive?: boolean, waitMs?: number, pollMs?: number }} opts

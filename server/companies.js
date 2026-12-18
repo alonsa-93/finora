@@ -62,7 +62,7 @@ export async function loadScrapersMeta() {
   return scrapersMeta;
 }
 
-// Snapshot of israeli-bank-scrapers@6.13.0 SCRAPERS, used only if the import fails.
+// Snapshot of israeli-bank-scrapers@6.13.3 SCRAPERS, used only if the import fails.
 const STATIC_FALLBACK = {
   hapoalim: { loginFields: ['userCode', 'password'] },
   leumi: { loginFields: ['username', 'password'] },

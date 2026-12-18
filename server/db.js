@@ -344,6 +344,19 @@ function migrate(kind, db) {
       .run(String(CATEGORIES_VERSION));
     changed = true;
   }
+  // 1.1.5: Max replaced its login page in December 2026. The scraper of earlier versions stopped at
+  // the entry page, before any details were typed, and three such failures paused the connection with
+  // a message that blamed the details. This version logs in to Max through the site's web API, so
+  // those connections are resumed, once. One careful attempt: a single login that is submitted and
+  // not confirmed pauses the connection again (the streak is left one short of the limit), and a
+  // wrong password still stops at once. Other companies and other pause reasons stay as they are;
+  // the saved details are not touched.
+  if (db.prepare("SELECT value FROM settings WHERE key = 'max_login_resume'").get()?.value !== '1') {
+    const r = db.prepare(`UPDATE connections SET needs_credentials = 0, fail_streak = 2, last_status = 'never', last_error = NULL
+      WHERE company_id = 'max' AND needs_credentials = 1 AND last_error = ?`).run(ERROR_MESSAGES.PAUSED_AFTER_FAILURES);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('max_login_resume', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    if (r.changes) changed = true;
+  }
   return changed;
 }
 

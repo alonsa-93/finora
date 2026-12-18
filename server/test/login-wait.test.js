@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wrapLoginForCodes, matchLoginResult } from '../login-wait.js';
+import { wrapLoginForCodes, matchLoginResult, trackCredentialsSent } from '../login-wait.js';
 import { translateScraperError, ERROR_MESSAGES } from '../errors.js';
 
 const RESULTS = {
@@ -42,6 +42,54 @@ test('interactive: waits while the user types the code, until a login-result URL
   await assert.rejects(t.getLoginOptions({}).postAction(), /CODE_TIMEOUT/);
   assert.equal(translateScraperError('GENERIC', 'CODE_TIMEOUT').code, 'CODE_TIMEOUT');
   assert.equal(translateScraperError('GENERIC', 'Protocol error: Target closed').code, 'WINDOW_CLOSED');
+});
+
+// The library's own order (BaseScraperWithBrowser.login): open the page, checkReadiness, preAction,
+// fillInputs, submit. A stand-in with the same shape.
+class FakeBase {
+  constructor(opts) { this.opts = opts; }
+  getLoginOptions() { return this.opts; }
+  async fillInputs() { /* types the details */ }
+  async login() {
+    const o = this.getLoginOptions({});
+    if (o.checkReadiness) await o.checkReadiness();
+    if (o.preAction) await o.preAction();
+    await this.fillInputs();
+    if (typeof o.submitButtonSelector === 'function') await o.submitButtonSelector();
+  }
+}
+
+test('details sent: a login that stops before the form sent nothing; typing or posting them counts', async () => {
+  // The login page changed (Max, December 2026): the wait for it fails before anything is typed.
+  const down = new FakeBase({ checkReadiness: async () => { throw new Error('Waiting for selector failed'); } });
+  const sentDown = trackCredentialsSent(down);
+  await assert.rejects(down.login(), /Waiting for selector/);
+  assert.equal(sentDown(), false);
+  // Typed, and then the site did not answer: sent.
+  const typed = new FakeBase({ submitButtonSelector: '#go' });
+  const sentTyped = trackCredentialsSent(typed);
+  assert.equal(sentTyped(), false, 'nothing yet');
+  await typed.login();
+  assert.equal(sentTyped(), true);
+  // A login that posts the details itself, and fails while doing it: sent.
+  const post = new FakeBase({ submitButtonSelector: async () => { throw new Error('login request failed (403)'); } });
+  const sentPost = trackCredentialsSent(post);
+  post.fillInputs = async () => {}; // the form step itself not counted here: only the post
+  await assert.rejects(post.login(), /403/);
+  assert.equal(sentPost(), true);
+  // The code-login wrapper on top keeps it working.
+  const both = new FakeBase({ checkReadiness: async () => { throw new Error('blocked'); }, possibleResults: RESULTS });
+  const sentBoth = trackCredentialsSent(both);
+  wrapLoginForCodes(both, { companyId: 'hapoalim' });
+  await assert.rejects(both.login(), /blocked/);
+  assert.equal(sentBoth(), false);
+});
+
+test('details sent: a scraper with a login of its own is unknown, never "not sent"', () => {
+  class OwnLogin extends FakeBase { async login() { /* posts the details directly */ } }
+  assert.equal(trackCredentialsSent(new OwnLogin({}))(), null);
+  assert.equal(trackCredentialsSent({ scrape: async () => {} })(), null, 'no shared login at all');
+  assert.equal(trackCredentialsSent(null)(), null);
 });
 
 test('sync worker forwards the visible-login flag and accepts only a per-connection profile', async () => {

@@ -147,6 +147,45 @@ test('upgrade: old automatic categories are re-run, the user\'s own choices stay
   assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get().value, '3');
 });
 
+test('upgrade: a Max connection paused by the old login page is resumed once; details and other pauses stay', async () => {
+  const add = (company, nickname, error, extra = {}) => Number(db.prepare(`INSERT INTO connections
+    (company_id, nickname, cred_blob, cred_uuid, created_at, last_sync_at, last_success_at, last_status, last_error, needs_credentials, fail_streak)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'error', ?, 1, ?)`).run(company, nickname, `v2:blob-${nickname}`, `uuid-${nickname}`, NOW, NOW, NOW, error, extra.streak ?? 3).lastInsertRowid);
+  const paused = add('max', 'paused', errors.ERROR_MESSAGES.PAUSED_AFTER_FAILURES);
+  const wrong = add('max', 'wrong', errors.ERROR_MESSAGES.INVALID_PASSWORD, { streak: 1 });
+  const blocked = add('max', 'blocked', errors.ERROR_MESSAGES.ACCOUNT_BLOCKED, { streak: 1 });
+  const bank = add('hapoalim', 'bank', errors.ERROR_MESSAGES.PAUSED_AFTER_FAILURES);
+  const row = (id) => ({ ...db.prepare('SELECT * FROM connections WHERE id = ?').get(id) });
+  const beforeAll = [paused, wrong, blocked, bank].map(row);
+  // As a database of 1.1.4 has it: no mark yet.
+  db.prepare("DELETE FROM settings WHERE key = 'max_login_resume'").run();
+  const { closeAll, openDb } = await import('../db.js');
+  closeAll();
+  db = openDb('real');
+
+  const p = row(paused);
+  assert.deepEqual([p.needs_credentials, p.last_status, p.last_error], [0, 'never', null], 'resumed');
+  assert.equal(p.fail_streak, 2, 'one careful attempt: the next unconfirmed login pauses it again');
+  // The saved details and the history of the connection are untouched.
+  for (const k of ['cred_blob', 'cred_uuid', 'nickname', 'created_at', 'last_sync_at', 'last_success_at', 'needs_code_login']) {
+    assert.equal(p[k], beforeAll[0][k], k);
+  }
+  // A wrong password, a blocked account and another company stay exactly as they were.
+  assert.deepEqual(row(wrong), beforeAll[1]);
+  assert.deepEqual(row(blocked), beforeAll[2]);
+  assert.deepEqual(row(bank), beforeAll[3]);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'max_login_resume'").get().value, '1');
+
+  // Once only: a connection paused later, by this version, is not resumed by the next start.
+  db.prepare('UPDATE connections SET needs_credentials = 1, fail_streak = 3, last_status = ?, last_error = ? WHERE id = ?')
+    .run('error', errors.ERROR_MESSAGES.PAUSED_AFTER_FAILURES, paused);
+  closeAll();
+  db = openDb('real');
+  assert.equal(row(paused).needs_credentials, 1);
+  assert.equal(row(paused).last_error, errors.ERROR_MESSAGES.PAUSED_AFTER_FAILURES);
+  db.prepare('DELETE FROM connections WHERE id IN (?, ?, ?, ?)').run(paused, wrong, blocked, bank);
+});
+
 test('scrub removes secrets, ids and emails from error text', () => {
   const s = errors.scrub('login failed for user 000000018 password=Hunter22 mail a.b@x.co secretValue', ['secretValue']);
   assert.ok(!s.includes('000000018'));
