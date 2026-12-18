@@ -429,3 +429,55 @@ button.att-row:hover { background: var(--glass-strong); transform: translateX(-2
 .delta-why { font-size: var(--t-xs); color: var(--ink-2); }
 .ov-top { align-items: start; }
 .ov-main { display: grid; gap: var(--gap); align-content: start; min-width: 0; }
+
+/* ---------- the tiles about now: the bank, the cards, what came in ---------- */
+.ov-tiles { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); align-items: stretch; }
+.ov-tiles.two { grid-template-columns: minmax(0, 1.75fr) minmax(330px, 1fr); }
+.tile { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 20px 22px 18px; }
+.tile.hero { display: flex; grid-template-columns: none; align-items: stretch; padding: 22px 26px 20px; border-radius: var(--r-panel); }
+.tile-k { display: flex; align-items: center; gap: 8px; font-size: var(--t-md); font-weight: 500; color: var(--ink-2); line-height: 1.3; }
+.tile-hero .tile-k { color: var(--on-coral-2); }
+.tile-ico { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--coral-soft); color: var(--coral); flex: none; }
+.tile-ico .ico { width: 16px; height: 16px; }
+.tile-hero .tile-ico { background: rgb(255 255 255 / 0.20); color: #fff; }
+.tile-v { margin-top: 6px; font-size: 38px; font-weight: 600; line-height: 1.1; letter-spacing: -0.01em; }
+.tile-hero .tile-v { font-size: 46px; text-shadow: 0 2px 18px rgb(120 20 10 / 0.25); }
+.tile-v.gain, .tile-line .gain { color: var(--good); }
+.tile-line .loss { color: var(--coral); }
+.tile-s { font-size: var(--t-sm); color: var(--ink-3); line-height: 1.5; }
+.tile-hero .tile-s { color: var(--on-coral-2); }
+.tile-rows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; border-top: 1px solid var(--line, var(--glass-edge)); padding-top: 8px; }
+.tile-hero .tile-rows { border-top-color: rgb(255 255 255 / 0.28); }
+.tile-rows > li, .tr-btn { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; font-size: var(--t-sm); line-height: 1.45; }
+.tile-rows > li { padding: 3px 0; }
+.tr-btn { width: 100%; padding: 4px 8px; margin: -4px -8px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.tr-btn:hover { background: var(--sunken); }
+.tr-n { min-width: 0; display: grid; }
+.tr-n bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-s { font-size: var(--t-xs); color: var(--ink-3); }
+.tile-hero .tr-s { color: var(--on-coral-2); }
+.tr-v { flex: none; font-weight: 600; }
+.tr-more { color: var(--ink-3); font-size: var(--t-xs); }
+.tile-foot { margin-top: auto; padding-top: 12px; }
+.tile-line { font-size: var(--t-sm); line-height: 1.5; color: var(--ink-2); }
+.tile-hero .tile-line { color: var(--on-coral-2); padding-top: 12px; }
+.tile-hero .tile-line strong { color: #fff; font-weight: 600; }
+.tile > .tile-line:not(.tile-foot) { margin-top: 6px; }
+
+/* the usual monthly income: the figure, and the months behind it as bars (the oldest on the right) */
+.tile-wide { flex-direction: row; align-items: stretch; gap: 24px; }
+.tile-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 0 1 300px; }
+.inc-bars { position: relative; flex: 1 1 340px; min-width: 0; min-height: 96px; margin: 0; padding: 0; list-style: none; display: flex; align-items: stretch; gap: 5px; }
+.inc-bars > li { flex: 1 1 0; min-width: 0; display: flex; }
+.inc-bar { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--ink-3); font: inherit; cursor: pointer; border-radius: 6px; }
+.inc-fill { display: block; border-radius: 5px 5px 2px 2px; background: color-mix(in srgb, var(--good) 62%, transparent); min-height: 3px; }
+.inc-bar:hover .inc-fill, .inc-bar:focus-visible .inc-fill { background: var(--good); }
+.inc-m { height: 14px; font-size: 11px; line-height: 14px; text-align: center; overflow: hidden; white-space: nowrap; }
+.inc-bars > .inc-avg { position: absolute; inset-inline: 0; height: 0; border-top: 1.5px dashed var(--ink-3); opacity: 0.7; pointer-events: none; flex: none; }
+
+@media (max-width: 1240px) {
+  .tile-v { font-size: 32px; }
+  .tile-hero .tile-v { font-size: 40px; }
+  .ov-tiles.two { grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); }
+}
+@media (forced-colors: active) { .inc-fill { forced-color-adjust: none; background: Highlight; } }

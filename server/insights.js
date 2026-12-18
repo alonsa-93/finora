@@ -5,6 +5,7 @@ import { monthOf, addMonths, daysBetween, hebMonth, shortDate } from './dates.js
 import { toILS, fmtILS, fmtApprox, fmtPct } from './money.js';
 import {
   monthTotals, detectRecurring, computeForecast, upcomingCardRows, upcomingCardChargesTotal, topMerchantsOf,
+  monthRows as rowsOfMonth,
 } from './analytics.js';
 
 const SEVERITY_WEIGHT = { alert: 4000, warning: 3000, info: 2000, good: 1000 };
@@ -53,7 +54,12 @@ export function computeInsights(ds, month) {
   if (!ds.rows.length) return [];
   const recurring = detectRecurring(ds);
   const recurringKeys = new Set(recurring.map((r) => r.merchantKey));
-  const monthRows = ds.byMonth.get(month) || [];
+  // The month as the overview counts it: bank rows by date, card rows by the cycle that bills them
+  // (the running month stands beside the open cycle). Links carry `cycle` so the list is the same rows.
+  const open = isCurrent;
+  const monthRows = rowsOfMonth(ds, month, open);
+  const inMonth = new Set(monthRows.map((r) => r.id));
+  const cyc = ds.chargeDays?.size ? { cycle: 1 } : {};
   const enoughHistory = (n) => ds.firstFullMonth && addMonths(month, -n) >= ds.firstFullMonth;
   const usedIds = new Set();
 
@@ -66,7 +72,7 @@ export function computeInsights(ds, month) {
     // not produce two insights.
     const catTotals = (m) => {
       const map = new Map();
-      for (const r of ds.byMonth.get(m) || []) {
+      for (const r of rowsOfMonth(ds, m, open)) {
         if (r.contrib?.type !== 'expense' || recurringKeys.has(r.merchantKey) || unusualIds.has(r.id)) continue;
         if (isInstallment(r) && r.instNumber > 1) continue;   // a payment of a plan begun earlier: known, not a new habit
         map.set(r.contrib.category, (map.get(r.contrib.category) || 0) + r.contrib.value);
@@ -97,7 +103,7 @@ export function computeInsights(ds, month) {
     // The test above looks at habits; the numbers quoted are the ones "לאן הלך הכסף" shows beside
     // this list: the whole category against the plain average of the same three months, in whole
     // shekels. One "usual" per category on a screen.
-    const shownOf = (m) => monthTotals(ds, m).byCat;
+    const shownOf = (m) => monthTotals(ds, m, { open }).byCat;
     const shownCur = shownOf(month);
     const shownBase = [1, 2, 3].map((i) => shownOf(addMonths(month, -i)));
     const whole = (a) => Math.round(a / 100) * 100;
@@ -130,7 +136,7 @@ export function computeInsights(ds, month) {
         body: `הוצאת ${fmtILS(toILS(s.amount))} ${when}, בעוד שבחודש שלם יוצא לך על זה בדרך כלל ${fmtILS(toILS(s.avg))}`
           + ' (הממוצע של שלושת החודשים הקודמים)'
           + `${isCurrent ? ' - וזה עוד לפני סוף החודש.' : '.'}${mainly(s.cat)}${billOf(s.cat)}`,
-        amount: s.gap, impact: s.gap, impactLabel: isCurrent ? 'כבר מעל חודש שלם רגיל' : 'מעל הרגיל בקטגוריה', category: s.cat, filter: { category: s.cat, month },
+        amount: s.gap, impact: s.gap, impactLabel: isCurrent ? 'כבר מעל חודש שלם רגיל' : 'מעל הרגיל בקטגוריה', category: s.cat, filter: { category: s.cat, month, ...cyc },
       }));
     }
     drops.sort((a, b) => b.gap - a.gap || (a.cat < b.cat ? -1 : 1));
@@ -142,7 +148,7 @@ export function computeInsights(ds, month) {
         id: `cat-drop-${d.cat}`, type: 'categoryDrop', severity: 'good',
         title: `ההוצאה על ${catName(d.cat)} ירדה ב-${fmtPct(pct)}`,
         body: `הוצאת ${fmtILS(toILS(d.amount))} ${when}, בעוד שבדרך כלל יוצא לך על זה ${fmtILS(toILS(d.avg))} בחודש. זה ${fmtILS(toILS(d.gap))} פחות.`,
-        amount: d.gap, category: d.cat, filter: { category: d.cat, month },
+        amount: d.gap, category: d.cat, filter: { category: d.cat, month, ...cyc },
       }));
     }
   };
@@ -195,7 +201,7 @@ export function computeInsights(ds, month) {
   // ---- Unusually large single charge ----------------------------------------------------------
   const UNUSUAL_SKIP = new Set(['housing', 'card-payment', 'transfers', 'cash', 'salary']);
   const monthStart = `${month}-01`;
-  const prior = ds.rows.filter((r) => r.date < monthStart && r.contrib?.type === 'expense' && r.amount < 0 && !isInstallment(r));
+  const prior = ds.rows.filter((r) => r.date < monthStart && !inMonth.has(r.id) && r.contrib?.type === 'expense' && r.amount < 0 && !isInstallment(r));
   const priorByMerchant = new Map();
   const priorByCat = new Map();
   const sixBack = `${addMonths(month, -6)}-01`;
@@ -246,11 +252,11 @@ export function computeInsights(ds, month) {
   if (enoughHistory(3)) {
     const NEW_SKIP = new Set(['housing', 'transfers', 'card-payment', 'cash', 'salary', 'fees']);
     const firstSeen = new Map();
-    for (const r of ds.rows) if (!firstSeen.has(r.merchantKey)) firstSeen.set(r.merchantKey, r.date);
+    for (const r of ds.rows) if (!firstSeen.has(r.merchantKey)) firstSeen.set(r.merchantKey, r.id);
     const groups = new Map();
     for (const r of monthRows) {
       if (r.contrib?.type !== 'expense' || NEW_SKIP.has(r.category)) continue;
-      if (monthOf(firstSeen.get(r.merchantKey)) !== month) continue;
+      if (!inMonth.has(firstSeen.get(r.merchantKey))) continue;   // the first row ever is in this month
       const g = groups.get(r.merchantKey) || { desc: r.description, amount: 0, rows: [] };
       g.amount += r.contrib.value;
       g.rows.push(r);
@@ -279,7 +285,7 @@ export function computeInsights(ds, month) {
   }
 
   // ---- Bank fees and interest ---------------------------------------------------------------
-  const fees = Math.max(0, monthTotals(ds, month).byCat.get('fees')?.amount || 0);
+  const fees = Math.max(0, monthTotals(ds, month, { open }).byCat.get('fees')?.amount || 0);
   if (fees >= A(5)) {
     let yearFees = 0;
     for (let i = 0; i < 12; i++) yearFees += Math.max(0, monthTotals(ds, addMonths(month, -i)).byCat.get('fees')?.amount || 0);
@@ -288,7 +294,7 @@ export function computeInsights(ds, month) {
       id: `fees-${month}`, type: 'feeCharge', severity: fees >= A(100) ? 'warning' : 'info',
       title: `שילמת ${fmtILS(toILS(fees))} עמלות וריבית ${when}`,
       body: `${yearText}אפשר לבקש מהבנק מסלול עמלות זול יותר או לעבור לפעולות בערוץ הדיגיטלי.`,
-      amount: fees, impact: fees, impactLabel: 'עמלות וריבית', category: 'fees', filter: { category: 'fees', month },
+      amount: fees, impact: fees, impactLabel: 'עמלות וריבית', category: 'fees', filter: { category: 'fees', month, ...cyc },
     }));
   }
 
@@ -310,7 +316,7 @@ export function computeInsights(ds, month) {
         id: `forecast-${month}`, type: 'forecast', severity,
         title: `צפי להוצאות החודש: כ-${fmtApprox(toILS(f.projected))}`,
         body: `לפי הקצב עד עכשיו והחיובים הקבועים שעוד צפויים, החודש צפוי להסתיים בין ${fmtILS(toILS(f.low))} ל-${fmtILS(toILS(f.high))}.${cmp}`,
-        amount: f.projected, filter: { month },
+        amount: f.projected, filter: { month, ...cyc },
       }));
     }
 
@@ -362,7 +368,7 @@ export function computeInsights(ds, month) {
         title,
         body: `הכנסות ${fmtILS(toILS(t.income))}, הוצאות ${fmtILS(toILS(t.expenses))}.`
           + (rate >= 15 ? ' יפה מאוד - שיעור חיסכון בריא.' : rate >= 0 ? ' כדאי לכוון ל-10%-20% חיסכון מההכנסה.' : ' כדאי לבדוק אילו קטגוריות אפשר לצמצם.'),
-        amount: net, filter: { month: sMonth },
+        amount: net, filter: { month: sMonth, ...cyc },
       }));
     }
   }

@@ -14,7 +14,7 @@ import {
   listConnections, connectionOut, listAccounts, queryTransactions, patchTransaction, categoriesOut, countSimilar, undoChange,
   loadDataset, exportRows, getTransactionView,
 } from './repo.js';
-import { computeSummary, detectRecurring, recurringOutput } from './analytics.js';
+import { computeSummary, detectRecurring, recurringOutput, monthRows } from './analytics.js';
 import { computeInsights } from './insights.js';
 import { computeAnnual, annualOutput, computeAnnualInsights } from './annual.js';
 import { computePriceTrends, priceTrendsOutput, lastCompleteMonth } from './prices.js';
@@ -29,6 +29,7 @@ import { startSync, syncStatus, connectionBusy, dropQueued } from './sync.js';
 import { removeConnectionProfile } from './browser.js';
 import { PRESETS, resolvePeriod, computePeriodSummary, parseMonthsList } from './period.js';
 import { computePosition, monthChecks } from './position.js';
+import { computeSecurities, setOpening, learnStatus, confirmLearn, discardLearn, forgetLearn } from './securities.js';
 import { log, securityEvent } from './log.js';
 import { bootstrapPage } from './session.js';
 import { LENSES, SCOPES, ACCOUNT_SCOPES, TRANSFER_KINDS } from './business.js';
@@ -146,6 +147,7 @@ function transactionFilters(req) {
     q: qStr(req, 'q', 100)?.trim() || undefined,
     direction: qEnum(req, 'direction', ['in', 'out']),
     kind: qEnum(req, 'kind', ['spending', 'income']),
+    cycle: qEnum(req, 'cycle', ['1']) === '1',
     sort: qEnum(req, 'sort', ['date', 'amount']) || 'date',
     order: qEnum(req, 'order', ['asc', 'desc']) || 'desc',
     limit: qInt(req, 'limit', { min: 1, max: 500, def: 50 }),
@@ -497,7 +499,16 @@ export function createApp({ onWipe = null, onSession = null } = {}) {
 
   api.get('/categories', (req, res) => res.json(categoriesOut()));
 
-  api.get('/transactions', (req, res) => res.json(queryTransactions(activeDb(), transactionFilters(req))));
+  // `month` with `cycle=1`: the month as the overview counts it (bank rows by date, card rows by the
+  // cycle that bills them), so a figure there and the list behind it are the same rows.
+  const cycleRows = (f) => {
+    if (!f.cycle || !f.month) return f;
+    const today = todayISO();
+    const ds = loadDataset(activeDb(), today, f.lens);
+    if (!ds.chargeDays.size) return f;
+    return { ...f, month: undefined, cycleIds: monthRows(ds, f.month, f.month === monthOf(today)).map((r) => r.id) };
+  };
+  api.get('/transactions', (req, res) => res.json(queryTransactions(activeDb(), cycleRows(transactionFilters(req)))));
 
   api.patch('/transactions/:id', (req, res) => {
     const id = idParam(req);
@@ -592,6 +603,48 @@ export function createApp({ onWipe = null, onSession = null } = {}) {
     if (months && months.length > 36) throw BAD('אפשר לבחור עד 36 חודשים.');
     res.json(computePosition(loadDataset(activeDb(), today, qLens(req)), { months }));
   });
+
+  // Securities at the bank: what went in and came back (bank rows filed under "ניירות ערך"), the
+  // papers held now and what they earned.
+  const securitiesOut = () => ({ ...computeSecurities(activeDb(), todayISO()), learn: learnStatus(activeDb(), { demo: isDemoMode() }) });
+  api.get('/securities', (req, res) => res.json(securitiesOut()));
+  // The one figure only the user knows: what was put in before the bank history starts.
+  api.patch('/securities', (req, res) => {
+    const b = body(req);
+    if (b.opening === undefined) throw BAD('אין מה לעדכן.');
+    setOpening(activeDb(), b.opening);
+    res.json(securitiesOut());
+  });
+  // Learning the bank's portfolio screen (sec-learn.js): a visible sync of one bank connection in
+  // which the user opens the portfolio; the list found waits for a yes before anything is kept.
+  const learnConn = (req) => {
+    if (isDemoMode()) throw new ApiError(409, 'DEMO_MODE', 'במצב הדגמה התיק מדומה: אין מה ללמוד.');
+    const id = body(req).connectionId;
+    if (!Number.isInteger(id) || id < 1) throw BAD();
+    if (!learnStatus(realDb()).connections.some((c) => c.id === id)) throw new ApiError(404, 'NOT_FOUND', 'החיבור לא נמצא, או שאינו חשבון בנק.');
+    return id;
+  };
+  api.post('/securities/learn', (req, res) => {
+    const id = learnConn(req);
+    discardLearn();
+    try {
+      res.status(202).json(startSync('real', id, { interactive: true, learn: true }));
+    } catch (e) {
+      if (e.code === 'SYNC_RUNNING') throw new ApiError(409, 'SYNC_RUNNING', 'סנכרון כבר רץ. אפשר לנסות שוב כשהוא יסתיים.');
+      if (e.code === 'NOT_FOUND') throw new ApiError(404, 'NOT_FOUND', 'החיבור לא נמצא.');
+      throw e;
+    }
+  });
+  api.post('/securities/learn/confirm', (req, res) => {
+    const id = learnConn(req);
+    try { confirmLearn(realDb(), id, { now: new Date().toISOString(), today: todayISO() }); } catch (e) {
+      if (e.status === 409) throw new ApiError(409, 'NOTHING_TO_CONFIRM', e.message);
+      throw e;
+    }
+    res.json(securitiesOut());
+  });
+  api.post('/securities/learn/discard', (req, res) => { discardLearn(); res.json(securitiesOut()); });
+  api.post('/securities/learn/forget', (req, res) => { forgetLearn(realDb(), learnConn(req)); res.json(securitiesOut()); });
 
   // "כדאי לבדוק" of one month: what needs a look, the biggest money first, then the rest.
   api.get('/checks', (req, res) => {

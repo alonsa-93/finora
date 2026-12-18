@@ -53,3 +53,11 @@
   .ov-top > .led, .ov-top > .panel:not(.pos-flags) { order: 2; }
   .ov-main > .pos-flags { order: 3; }
 }
+
+/* the overview's tiles stack; the income bars go under their figure */
+@media (max-width: 1000px) {
+  .ov-tiles, .ov-tiles.two, .sec-sum, .sec-row { grid-template-columns: minmax(0, 1fr); }
+  .tile-wide { flex-direction: column; gap: 12px; }
+  .inc-bars { flex: none; height: 96px; }
+  .sec-conns > li { flex-wrap: wrap; }
+}

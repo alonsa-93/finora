@@ -177,7 +177,8 @@ folder, deleted with the connection) so the site recognises the computer on late
   "items": [{ "connectionId": 1, "companyName": "מקס", "state": "running",
               "message": "מתחבר…", "newTransactions": 0 }] }
 ```
-`state`: `"pending" | "running" | "ok" | "error"`.
+`state`: `"pending" | "running" | "ok" | "error"`. `"learn": true` while the run is the one-time
+learning of a bank's portfolio screen (see `/api/securities`).
 
 ### GET /api/accounts
 ```json
@@ -221,6 +222,9 @@ their refunds, no transfers, no card debit while cards are connected) and adds
 `"net": { "kind": "spending", "gross": 14227.15, "offsets": 199.9, "total": 14027.25 }`: `total`
 equals the headline (per category and month, refunds subtract and a category never goes below 0).
 `kind=income` likewise for income (`offsets` = reversals).
+`cycle=1` with `month`: the month as the overview counts it, so a figure there and the list behind it
+are the same rows: bank rows by their date, card rows by the cycle that bills them (see `cycle` in
+`/api/summary`). Ignored when no card has a known charge day.
 
 ### PATCH /api/transactions/:id
 `{ "category": "groceries", "applyToSimilar": true, "excluded": false }` → updated transaction.
@@ -275,6 +279,18 @@ memory (newest 30, 30 minutes, the database they came from); unknown / expired �
   without a full month before. This is the only meaning of "חודש רגיל" on the overview.
 - `forecast` is like for like: what went out so far, the fixed charges still to come, and what the
   baseline months spent after this day of the month (scaled by this month's pace, within 0.6–1.5).
+- **The card cycle.** A bank row belongs to its calendar month. A card row belongs to the cycle that
+  bills it: the charge day is read per card from its own bills (at least five billed rows, 60% on one
+  day), and a cycle is named after the month it starts in ("December" of a card billed on the 10th is
+  10.12–9.1). In the running month a card whose charge day is still ahead stands in the cycle that
+  began last month, and comparisons with earlier months use the day inside the period. Month views
+  (summary, insights, checks, forecast) count this way; `/api/annual`, longer periods and
+  `/api/price-trends` stay on calendar months. `cycle` is `null` when no card has a charge day, else
+  `{ day, from, to, nextCharge, sameDay, cards: [{ accountId, name, day, from, to, nextCharge }] }`
+  (`sameDay`: every card bills on `day`).
+- `income`: `{ items: [{ id, date, description, amount }] (the six biggest of the month), count,
+  average, averageMonths, low, high, months: [{ month, income }] }`: what came into the bank this
+  month, and the average of up to twelve full months before it (the months themselves in `months`).
 
 #### Longer periods: `GET /api/summary?period=m1|m3|ytd|y1` · `?months=YYYY-MM,YYYY-MM` · `?from=YYYY-MM-DD&to=YYYY-MM-DD`
 `m1` / `m3` / `y1`: the last month / 3 months / 12 months up to today (rolling); `ytd`: from 1 January.
@@ -359,6 +375,58 @@ dropped) picks the months of the trends; default: the last 6 up to the current o
   `/api/insights`) plus `cardAboveNormal` (the upcoming bill > 1.2 × `average` and ≥ 500 ₪ above it, at least 3 complete months; `alert` above 1.5 ×) and `bankDecline`
   (the bank balance fell three complete months running). `insights`: the rest. Every item has a `tip`
   ("מה לעשות").
+
+### GET /api/securities
+The portfolio held at the bank. The money comes from bank rows in the category `investments`
+("ניירות ערך": found by their text on ingest, and the user can re-file any row); the papers from the
+bank's portfolio screen (below).
+```json
+{ "today": "2026-12-18", "hasHoldings": true, "hasMoves": true, "asOf": "2026-12-18",
+  "value": 60885.1, "deposited": 59228, "withdrawn": 6988, "net": 52240, "opening": 0, "putIn": 59228,
+  "movesFrom": "2025-05-12", "historyFrom": "2025-12-01",
+  "profit": 8645.1, "returnPct": 14.6, "yearlyPct": 15.8,
+  "paper": { "cost": 53100, "profit": 7785.1, "returnPct": 14.7, "complete": true },
+  "holdings": [{ "id": "5124573", "name": "קרן מחקה S&P 500", "quantity": 1486, "price": 2413.9,
+                 "currency": "ILS", "value": 35870.55, "cost": 30000, "profit": 5870.55,
+                 "returnPct": 19.6, "share": 58.9 }],
+  "byYear": [{ "year": "2026", "deposited": 26152, "withdrawn": 6988 }],
+  "moves": [{ "id": 812, "date": "2026-12-12", "description": "קניית ני\"ע - קרן מחקה S&P 500",
+              "amount": -1500, "kind": "buy" }], "movesTotal": 33,
+  "snapshots": [{ "date": "2026-11-30", "value": 59120.4 }],
+  "learn": { "available": true, "connections": [{ "id": 1, "name": "פועלים", "companyName": "בנק הפועלים",
+             "ready": true, "read": { "at": "…", "ok": true, "count": 4 } }], "preview": null, "miss": null } }
+```
+- `deposited` = money that left the bank for securities, `withdrawn` = money that came back (sales,
+  redemptions, dividends). `opening` is the one figure only the user knows (put in before the bank
+  history starts, `PATCH /api/securities { "opening": 12000 }`); `putIn` = `deposited + opening`.
+- `profit` = `value + withdrawn − putIn`, `returnPct` = `profit / putIn`, `yearlyPct` = the yearly
+  rate that weighs each deposit by how long it was in (`null` under 60 days of history). All three
+  are `null` without holdings. `paper`: the papers held today against what the bank says they cost.
+- `moves`: the latest 300, newest first. `kind`: `buy | sell | redeem | dividend | interest | fee | tax | in | out`.
+- `learn` (`available: false` in demo mode): which bank connections can be learned and which are;
+  `preview` (`{ connectionId, at, count, holdings: [{ id, name, quantity, value, cost }] }`) is a list
+  found by a learning run that waits for the user's yes; `miss` (`{ connectionId, at, answers, file }`)
+  is the last run that recognised nothing.
+
+#### Learning a bank's portfolio screen
+There is no public description of the banks' securities pages, so Finora learns each one once:
+- `POST /api/securities/learn { "connectionId": 1 }` → 202 sync-status. Real mode, a bank connection,
+  no other sync running. A visible sync like `interactive`; after the usual fetch the window stays
+  open (up to 5 minutes) and the user opens the portfolio screen. Finora only listens to the JSON
+  answers the site loads (same site, read only: it never clicks or types there) and looks for a list
+  where quantity × price = value on most rows. The window closes a few seconds after one is found.
+- Nothing is kept until `POST /api/securities/learn/confirm { "connectionId": 1 }` (409
+  `NOTHING_TO_CONFIRM` without a waiting list); `POST /api/securities/learn/discard` drops it. The
+  confirmed recipe (address with the date as a placeholder, GET or POST, the path of the list and
+  which field is what) is stored in the encrypted database and replayed inside the logged-in page on
+  every later sync of that connection. A read that fails (the site changed, the session ended) is
+  recorded in `read` and adds a line to the sync message; it never fails the sync, never counts
+  toward the login lockout, and leaves the last portfolio in place.
+- `POST /api/securities/learn/forget { "connectionId": 1 }`: stop reading; the recipe and today's
+  papers go, deposits, withdrawals and the value history stay.
+- A run that recognised nothing writes `support/securities-outline.json` in the data folder: the
+  field names and value kinds of the answers, with every digit in addresses masked. No amounts,
+  numbers or names.
 
 ### GET /api/recurring
 ```json
@@ -636,6 +704,11 @@ At most 24 widgets; columns are checked against the table width. Deleting a shee
   - No WAL or journal ever reaches the disk.
 - **Credentials:** `cred_blob = "v2:" + AES-256-GCM`, with AAD = `cred|v2|<connection UUID>|<company>`,
   so a blob does not decrypt in another row.
+- **Securities:** tables `sec_holdings` (the papers of the last read, per connection) and
+  `sec_snapshots` (the portfolio's value per day), both deleted with their connection; settings
+  `securities.recipes:<id>`, `securities.read:<id>`, `securities.opening`. Added by `CREATE TABLE IF
+  NOT EXISTS`; `categories_version` 4 re-runs automatic categories once so rows about securities
+  become `investments` (the user's own choices stay).
 - **Accounts:** only `last4` plus `HMAC-SHA256(index key, full number)` are stored. Luhn-valid card
   numbers in descriptions and memos are reduced to their last 4 digits on ingest.
 - **Migration from pre-release data** (plaintext databases written by early development builds)

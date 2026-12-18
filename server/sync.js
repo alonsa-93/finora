@@ -18,6 +18,8 @@ import { CODE_COMPANIES } from './login-wait.js';
 import { existsSync } from 'node:fs';
 import { runScrape, CONNECTION_TIMEOUT_MS } from './scrape.js';
 import { log, securityEvent } from './log.js';
+import { recipesOf, takeSecuritiesResult } from './securities.js';
+import { LEARN_WAIT_MS } from './sec-learn.js';
 
 const OVERLAP_DAYS = 45;
 const MAX_FAIL_STREAK = 3; // banks typically lock after 3-5 consecutive bad logins
@@ -33,13 +35,14 @@ const PROGRESS_HE = {
   CHANGE_PASSWORD: 'נדרשת החלפת סיסמה',
   END_SCRAPING: 'שומר נתונים…',
   TERMINATING: 'מסיים…',
+  SECURITIES_LEARN: 'החלון של הבנק פתוח: היכנס בו למסך תיק ניירות הערך. Finora מזהה את הרשימה וסוגרת את החלון לבד (עד 5 דקות).',
 };
 
 let state = { running: false, startedAt: null, finishedAt: null, items: [] };
 
 export function syncStatus() {
   return {
-    running: state.running, startedAt: state.startedAt, finishedAt: state.finishedAt,
+    running: state.running, startedAt: state.startedAt, finishedAt: state.finishedAt, learn: state.learn === true,
     items: state.items.map(({ connectionId, companyName, state: s, message, newTransactions }) => ({
       connectionId, companyName, state: s, message, newTransactions,
     })),
@@ -123,7 +126,7 @@ function windowStart(conn, companyId, today) {
   return overlap > maxBack ? overlap : maxBack;
 }
 
-async function syncRealConnection(item, { interactive = false } = {}) {
+async function syncRealConnection(item, { interactive = false, learn = false } = {}) {
   const db = openDb('real');
   const conn = db.prepare('SELECT * FROM connections WHERE id = ?').get(item.connectionId);
   if (!conn) throw Object.assign(new Error('gone'), { he: 'החיבור נמחק.' });
@@ -193,15 +196,20 @@ async function syncRealConnection(item, { interactive = false } = {}) {
   // Light loading (browser.js), unless it once failed for this company; a visible login loads fully.
   const liteKey = `liteOff:${conn.company_id}`;
   const lite = !interactive && getSetting(db, liteKey) !== '1';
+  // The portfolio at the bank: learned once in a visible window, then read on every sync (sec-learn.js).
+  const isBank = companyMeta(conn.company_id).type === 'bank';
+  const recipes = isBank && !learn ? recipesOf(db, conn.id) : [];
+  const securities = learn && isBank ? { mode: 'learn' } : recipes.length ? { mode: 'read', recipes } : null;
+  const timeoutMs = CONNECTION_TIMEOUT_MS + (securities?.mode === 'learn' ? LEARN_WAIT_MS : 0);
   const job = {
-    companyId: conn.company_id, startDate: start, executablePath, timeoutMs: CONNECTION_TIMEOUT_MS,
-    interactive, profileDir: persistent ? profileDir : null, lite,
+    companyId: conn.company_id, startDate: start, executablePath, timeoutMs,
+    interactive, profileDir: persistent ? profileDir : null, lite, securities, today,
   };
   if (interactive) item.message = 'פותח חלון התחברות…';
   let result;
   try {
     if (scrapeRunner) {
-      result = await scrapeRunner({ job, credentials: credBytes, timeoutMs: CONNECTION_TIMEOUT_MS, onProgress, signal: abortController?.signal });
+      result = await scrapeRunner({ job, credentials: credBytes, timeoutMs, onProgress, signal: abortController?.signal });
     } else {
       let credentials;
       try { credentials = JSON.parse(credBytes.toString('utf8')); } finally { credBytes.fill(0); }
@@ -253,6 +261,13 @@ async function syncRealConnection(item, { interactive = false } = {}) {
   item.state = 'ok';
   item.newTransactions = inserted;
   item.message = inserted ? `נוספו ${inserted} תנועות חדשות` : 'אין תנועות חדשות';
+  // The portfolio never fails a sync that brought the transactions: it only adds a line to the message.
+  if (securities) {
+    try {
+      const note = takeSecuritiesResult(db, conn, result.securities, { mode: securities.mode, now: ts, today });
+      if (note) item.message = `${item.message}. ${note}`;
+    } catch (e) { log.warn(`securities connection=${conn.id}: ${scrub(e?.message)}`); }
+  }
   log.info(`sync connection=${conn.id} company=${conn.company_id} ok accounts=${(result.accounts || []).length} new=${inserted} after=${secs()}`);
 }
 
@@ -325,8 +340,9 @@ export function dropQueued(id) {
  * @param {{skipPaused?: boolean, interactive?: boolean}} opts skipPaused (sync on open): leave out
  *   connections paused after failed logins instead of reporting their stored error again
  */
-export function startSync(mode, connectionId = null, { skipPaused = false, interactive = false } = {}) {
+export function startSync(mode, connectionId = null, { skipPaused = false, interactive = false, learn = false } = {}) {
   if (interactive && (mode !== 'real' || connectionId == null)) throw syncError('BAD_REQUEST');
+  if (learn && !interactive) throw syncError('BAD_REQUEST');
   if (state.running && (interactive || state.interactive || state.mode !== mode)) throw syncError('SYNC_RUNNING');
   const db = openDb(mode);
   const conns = connectionId == null
@@ -353,6 +369,7 @@ export function startSync(mode, connectionId = null, { skipPaused = false, inter
     running: conns.length > 0,
     mode,
     interactive,
+    learn,
     startedAt: new Date().toISOString(),
     finishedAt: conns.length ? null : new Date().toISOString(),
     items: conns.map(itemOf),
@@ -366,7 +383,7 @@ export function startSync(mode, connectionId = null, { skipPaused = false, inter
     item.message = 'מתחבר…';
     try {
       if (mode === 'demo') await syncDemoConnection(item);
-      else await syncRealConnection(item, { interactive });
+      else await syncRealConnection(item, { interactive, learn });
     } catch (e) {
       item.state = 'error';
       item.message = e?.he || ERROR_MESSAGES.GENERIC;

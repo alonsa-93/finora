@@ -21,19 +21,114 @@ const NON_RECURRING_CATS = new Set(['card-payment', 'transfers', 'cash', 'salary
 export function buildDataset({ rows, accounts, today }) {
   const sorted = [...rows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
   const hasCards = accounts.some((a) => a.type === 'card');
+  const chargeDays = cardChargeDays(sorted, accounts);
   const firstDate = sorted.length ? sorted[0].date : null;
   // A first month that starts after the 3rd is treated as partial and kept out of baselines.
   let firstFullMonth = null;
   if (firstDate) firstFullMonth = Number(firstDate.slice(8, 10)) <= 3 ? monthOf(firstDate) : addMonths(monthOf(firstDate), 1);
-  const byMonth = new Map();
+  const byMonth = new Map();   // calendar month of the date: the yearly summary, periods, price trends
+  const byCycle = new Map();   // the month a row is counted in on the overview (see "The card cycle")
+  const push = (map, key, r) => { if (!map.has(key)) map.set(key, []); map.get(key).push(r); };
   for (const r of sorted) {
     r.contrib = contribution(r, hasCards);
-    const m = monthOf(r.date);
-    if (!byMonth.has(m)) byMonth.set(m, []);
-    byMonth.get(m).push(r);
+    const p = periodOf(r.date, r.processedDate, chargeDays.get(r.accountId));
+    r.pm = p.month;
+    r.pd = p.day;
+    push(byMonth, monthOf(r.date), r);
+    push(byCycle, r.pm, r);
   }
-  return { rows: sorted, accounts, today, hasCards, firstDate, firstFullMonth, byMonth,
+  // Where today stands in every card's cycle, and the cards whose open cycle began last month
+  // (today is before their charge day).
+  const curMonth = today ? monthOf(today) : null;
+  const cardNow = new Map();
+  const lagAccounts = new Set();
+  if (today) {
+    for (const [id, day] of chargeDays) {
+      const p = periodOf(today, null, day);
+      cardNow.set(id, p);
+      if (p.month < curMonth) lagAccounts.add(id);
+    }
+  }
+  return { rows: sorted, accounts, today, hasCards, firstDate, firstFullMonth, byMonth, byCycle,
+    chargeDays, cardNow, lagAccounts,
     accountById: new Map(accounts.map((a) => [a.id, a])) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The card cycle
+//
+// A bank row belongs to the calendar month of its date. A card row belongs to the cycle that bills
+// it: with a charge day of 10, the purchases from the 10th to the 9th of the next month reach the
+// bank together, and that cycle carries the label of the month it starts in ("December" = 10.12 to
+// 9.1). The month views (overview, its insights and checks, the forecast) group rows by this label,
+// r.pm, and compare days by the day inside the period, r.pd. Views over longer spans (the yearly
+// summary, a chosen period, price trends) stay on calendar dates: ds.byMonth.
+
+/** The charge day of every card: the day of the month most of its rows are billed on (Map id -> day).
+ * A card without a clear day (immediate debit, too little data) has none and follows the calendar. */
+export function cardChargeDays(rows, accounts) {
+  const out = new Map();
+  for (const a of accounts) {
+    if (a.type !== 'card') continue;
+    const days = new Map();
+    let n = 0;
+    for (const r of rows) {
+      if (r.accountId !== a.id || !r.processedDate || r.processedDate <= r.date) continue;
+      const d = Number(r.processedDate.slice(8, 10));
+      days.set(d, (days.get(d) || 0) + 1);
+      n += 1;
+    }
+    if (n < 5) continue;
+    const [day, count] = [...days.entries()].sort((x, y) => y[1] - x[1] || x[0] - y[0])[0];
+    if (count / n >= 0.6 && day > 1) out.set(a.id, Math.min(day, 28));
+  }
+  return out;
+}
+
+/**
+ * The period of a row: { month: the label, day: 1-based day inside the period }.
+ * Without a charge day: the calendar month. With one: the cycle that bills the row - taken from the
+ * bill itself when the row has one (a charge date on the charge day, or up to four days later when
+ * that day was not a business day), otherwise from the purchase date.
+ */
+export function periodOf(date, processedDate, chargeDay) {
+  const m = monthOf(date);
+  const day = Number(date.slice(8, 10));
+  if (!chargeDay) return { month: m, day };
+  let pm = null;
+  if (processedDate && processedDate > date) {
+    const bd = Number(processedDate.slice(8, 10));
+    if (bd >= chargeDay && bd <= chargeDay + 4) pm = addMonths(monthOf(processedDate), -1);
+  }
+  if (!pm) pm = day >= chargeDay ? m : addMonths(m, -1);
+  const start = `${pm}-${String(chargeDay).padStart(2, '0')}`;
+  return { month: pm, day: Math.max(1, Math.min(daysInMonth(pm), daysBetween(start, date) + 1)) };
+}
+
+/** First and last purchase day of a card cycle with this label. */
+export function cycleRange(month, chargeDay) {
+  const from = `${month}-${String(chargeDay).padStart(2, '0')}`;
+  return { from, to: addDays(addMonthsToDate(from, 1), -1) };
+}
+
+/**
+ * The rows of a month view. `open` is for the running month and the months it is compared with:
+ * a card whose charge day is still ahead this month is in the cycle that began last month, so that
+ * cycle stands beside this calendar month (and the one before it beside last month, and so on).
+ */
+export function monthRows(ds, month, open = false) {
+  const own = ds.byCycle.get(month) || [];
+  if (!open || !ds.lagAccounts?.size) return own;
+  const lag = ds.lagAccounts;
+  return [...own.filter((r) => !lag.has(r.accountId)),
+    ...(ds.byCycle.get(addMonths(month, -1)) || []).filter((r) => lag.has(r.accountId))];
+}
+
+/** True when the row is later in its period than today is in the same period (bank: day of the
+ * month; card: day of the cycle). Like-for-like comparisons of the running month skip such rows. */
+export function afterToday(ds, r) {
+  const now = ds.cardNow?.get(r.accountId);
+  return r.pd > (now ? now.day : Number(ds.today.slice(8, 10)));
 }
 
 /**
@@ -63,13 +158,13 @@ export function contribution(r, hasCards) {
 export const isInstallment = (r) => r.instTotal != null && r.instTotal > 1;
 
 /** Aggregate one month. Category totals are net of refunds and clamped at zero. */
-export function monthTotals(ds, month, { uptoDay = 31, accountId = null } = {}) {
-  const rows = ds.byMonth.get(month) || [];
+export function monthTotals(ds, month, { toDate = false, accountId = null, open = false, calendar = false } = {}) {
+  const rows = calendar ? (ds.byMonth.get(month) || []) : monthRows(ds, month, open);
   const byCat = new Map();
   let income = 0;
   for (const r of rows) {
     if (!r.contrib) continue;
-    if (Number(r.date.slice(8, 10)) > uptoDay) continue;
+    if (toDate && afterToday(ds, r)) continue;
     if (accountId != null && r.accountId !== accountId) continue;
     if (r.contrib.type === 'income') { income += r.contrib.value; continue; }
     const c = byCat.get(r.contrib.category) || { amount: 0, count: 0 };
@@ -93,11 +188,11 @@ function baselineMonths(ds, month, n = 3) {
   return out;
 }
 
-export function categoryAverage(ds, month, category, n = 3) {
+export function categoryAverage(ds, month, category, n = 3, open = false) {
   const months = baselineMonths(ds, month, n);
   if (!months.length) return null;
   let sum = 0;
-  for (const m of months) sum += Math.max(0, monthTotals(ds, m).byCat.get(category)?.amount || 0);
+  for (const m of months) sum += Math.max(0, monthTotals(ds, m, { open }).byCat.get(category)?.amount || 0);
   return Math.round(sum / months.length);
 }
 
@@ -355,9 +450,9 @@ export function computeForecast(ds, recurring) {
     && r.category !== 'housing' && r.category !== 'card-payment'
     && Math.abs(r.contrib?.value || 0) < LUMPY;
 
-  const spent = monthTotals(ds, month).expenses;
+  const spent = monthTotals(ds, month, { open: true }).expenses;
   let discSoFar = 0;
-  for (const r of ds.byMonth.get(month) || []) {
+  for (const r of monthRows(ds, month, true)) {
     if (r.contrib?.type === 'expense' && r.date <= ds.today && isDiscretionary(r)) discSoFar += r.contrib.value;
   }
   discSoFar = Math.max(0, discSoFar);
@@ -377,9 +472,9 @@ export function computeForecast(ds, recurring) {
   const hist = baselineMonths(ds, month, 3).map((m) => {
     let sofar = 0;
     let rest = 0;
-    for (const r of ds.byMonth.get(m) || []) {
+    for (const r of monthRows(ds, m, true)) {
       if (r.contrib?.type !== 'expense' || !isDiscretionary(r)) continue;
-      if (Number(r.date.slice(8, 10)) > day) rest += r.contrib.value; else sofar += r.contrib.value;
+      if (afterToday(ds, r)) rest += r.contrib.value; else sofar += r.contrib.value;
     }
     return { sofar: Math.max(0, sofar), rest: Math.max(0, rest), total: Math.max(0, sofar + rest) };
   });
@@ -423,9 +518,12 @@ export function computeSummary(ds, month) {
   const prev = addMonths(month, -1);
   const prevDim = daysInMonth(prev);
 
-  const cur = monthTotals(ds, month);
-  const prevFull = monthTotals(ds, prev);
-  const prevSame = monthTotals(ds, prev, { uptoDay: Math.min(dayOfMonth, prevDim) });
+  // The running month stands beside the open card cycle (see monthRows); a past month beside the
+  // cycle that carries its name.
+  const open = isCurrentMonth;
+  const cur = monthTotals(ds, month, { open });
+  const prevFull = monthTotals(ds, prev, { open });
+  const prevSame = monthTotals(ds, prev, { open, toDate: isCurrentMonth });
   const prevHasData = prevFull.hasData && (!ds.firstFullMonth || prev >= ds.firstFullMonth);
   const baseline = isCurrentMonth ? prevSame.expenses : prevFull.expenses;
   const expensesChangePct = prevHasData && baseline > 0
@@ -442,14 +540,14 @@ export function computeSummary(ds, month) {
   const accounts = ds.accounts.map((a) => ({
     accountId: a.id, name: a.name, type: a.type,
     balance: a.type === 'bank' ? toILS(a.balance) : null,
-    monthSpend: a.type === 'card' ? toILS(monthTotals(ds, month, { accountId: a.id }).expenses) : null,
+    monthSpend: a.type === 'card' ? toILS(monthTotals(ds, month, { accountId: a.id, open }).expenses) : null,
   }));
 
   // "A normal month": the average of the (up to) three full months before this one. For the running
   // month every comparison is like for like: the same days of those months (`...ToDate`).
   const base = baselineMonths(ds, month, 3);
-  const baseFull = base.map((m) => monthTotals(ds, m));
-  const baseToDate = isCurrentMonth ? base.map((m) => monthTotals(ds, m, { uptoDay: dayOfMonth })) : baseFull;
+  const baseFull = base.map((m) => monthTotals(ds, m, { open }));
+  const baseToDate = isCurrentMonth ? base.map((m) => monthTotals(ds, m, { open, toDate: true })) : baseFull;
   const avgOf = (arr, f) => Math.round(arr.reduce((s, x) => s + f(x), 0) / arr.length);
   const catAmount = (t, cat) => Math.max(0, t.byCat.get(cat)?.amount || 0);
   const normal = base.length ? {
@@ -464,10 +562,10 @@ export function computeSummary(ds, month) {
   const bimonthly = new Map(recurring.filter((r) => r.cadence === 'bimonthly').map((r) => [r.merchantKey, r.description]));
   const swingCats = new Map();   // category -> { name of the bill, charged: it came in this month }
   for (const m of [month, ...base]) {
-    for (const r of ds.byMonth.get(m) || []) {
+    for (const r of monthRows(ds, m, open)) {
       if (r.contrib?.type !== 'expense' || !bimonthly.has(r.merchantKey)) continue;
       // the running month is compared day for day: a bill later in a base month is on neither side
-      if (isCurrentMonth && m !== month && Number(r.date.slice(8, 10)) > dayOfMonth) continue;
+      if (isCurrentMonth && m !== month && afterToday(ds, r)) continue;
       const sw = swingCats.get(r.contrib.category) || { name: bimonthly.get(r.merchantKey), charged: false };
       if (m === month) sw.charged = true;
       swingCats.set(r.contrib.category, sw);
@@ -475,12 +573,12 @@ export function computeSummary(ds, month) {
   }
 
   // Categories
-  const topOfCat = topMerchantsByCategory(ds, month);
+  const topOfCat = topMerchantsOf(monthRows(ds, month, open));
   const byCategory = [];
   for (const [cat, c] of cur.byCat) {
     if (c.amount <= 0) continue;
     const meta = CATEGORY_BY_ID.get(cat) || CATEGORY_BY_ID.get('other');
-    const avg = categoryAverage(ds, month, cat);
+    const avg = categoryAverage(ds, month, cat, 3, open);
     byCategory.push({
       category: cat, name: meta.name, color: meta.color,
       amount: toILS(c.amount),
@@ -496,12 +594,12 @@ export function computeSummary(ds, month) {
 
   // Daily cumulative
   const dayExp = new Array(dim + 1).fill(0);
-  for (const r of ds.byMonth.get(month) || []) {
-    if (r.contrib?.type === 'expense') dayExp[Number(r.date.slice(8, 10))] += r.contrib.value;
+  for (const r of monthRows(ds, month, open)) {
+    if (r.contrib?.type === 'expense') dayExp[Math.min(dim, r.pd)] += r.contrib.value;
   }
   const prevDay = new Array(prevDim + 1).fill(0);
-  for (const r of ds.byMonth.get(prev) || []) {
-    if (r.contrib?.type === 'expense') prevDay[Number(r.date.slice(8, 10))] += r.contrib.value;
+  for (const r of monthRows(ds, prev, open)) {
+    if (r.contrib?.type === 'expense') prevDay[Math.min(prevDim, r.pd)] += r.contrib.value;
   }
   const daily = [];
   let cum = 0;
@@ -553,7 +651,44 @@ export function computeSummary(ds, month) {
     },
     normal,
     byCategory, daily, monthly, forecast, upcoming,
-    topMerchants: topMerchants(ds, month),
+    topMerchants: topMerchants(ds, month, 8, open),
+    cycle: cycleOut(ds, month, open),
+    income: incomeOut(ds, month, open),
+  };
+}
+
+/** The card cycle a month view stands beside, for the screen: { day, from, to } of the main card
+ * (the charge day most cards share), or null when no card has a charge day. */
+function cycleOut(ds, month, open) {
+  if (!ds.chargeDays?.size) return null;
+  const count = new Map();
+  for (const d of ds.chargeDays.values()) count.set(d, (count.get(d) || 0) + 1);
+  const day = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  const cards = [...ds.chargeDays.entries()].map(([accountId, d]) => {
+    const label = open && ds.lagAccounts.has(accountId) ? addMonths(month, -1) : month;
+    const r = cycleRange(label, d);
+    return { accountId, name: ds.accountById.get(accountId)?.name || '', day: d, from: r.from, to: open && r.to > ds.today ? ds.today : r.to, nextCharge: addDays(cycleRange(label, d).to, 1) };
+  });
+  const main = cards.find((c) => c.day === day);
+  return { day, from: main.from, to: main.to, nextCharge: main.nextCharge, sameDay: count.size === 1, cards };
+}
+
+/** What came into the bank in a month view, and what usually does: the rows themselves, and the
+ * average of the (up to) twelve full months before it. */
+function incomeOut(ds, month, open) {
+  const items = [];
+  for (const r of monthRows(ds, month, open)) {
+    if (r.contrib?.type === 'income' && r.contrib.value > 0) items.push({ id: r.id, date: r.date, description: r.description, amount: toILS(r.contrib.value) });
+  }
+  items.sort((a, b) => b.amount - a.amount || (a.date < b.date ? -1 : 1));
+  const months = baselineMonths(ds, month, 12);
+  const sums = months.map((m) => monthTotals(ds, m).income);
+  const avg = sums.length ? Math.round(sums.reduce((s, v) => s + v, 0) / sums.length) : null;
+  return {
+    items: items.slice(0, 6), count: items.length,
+    average: toILS(avg), averageMonths: sums.length,
+    low: sums.length ? toILS(Math.min(...sums)) : null, high: sums.length ? toILS(Math.max(...sums)) : null,
+    months: months.map((m, i) => ({ month: m, income: toILS(sums[i]) })).sort((a, b) => (a.month < b.month ? -1 : 1)),
   };
 }
 
@@ -580,11 +715,9 @@ export function topMerchantsOf(rows, limit = 3) {
   }
   return out;
 }
-const topMerchantsByCategory = (ds, month) => topMerchantsOf(ds.byMonth.get(month) || []);
-
-export function topMerchants(ds, month, limit = 8) {
+export function topMerchants(ds, month, limit = 8, open = false) {
   const groups = new Map();
-  for (const r of ds.byMonth.get(month) || []) {
+  for (const r of monthRows(ds, month, open)) {
     if (r.contrib?.type !== 'expense' || r.contrib.category === 'card-payment') continue;
     const g = groups.get(r.merchantKey) || { amount: 0, count: 0, names: new Map() };
     g.amount += r.contrib.value;

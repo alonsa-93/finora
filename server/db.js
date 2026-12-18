@@ -287,6 +287,16 @@ function migrate(kind, db) {
   db.exec(`CREATE TABLE IF NOT EXISTS dashboards (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
     source TEXT NOT NULL, widgets TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
   db.exec(`CREATE TABLE IF NOT EXISTS scope_rules (merchant_key TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK (scope IN ('business', 'private')), created_at TEXT NOT NULL)`);
+  // Securities held at the bank (securities.js): the papers as the bank lists them now, replaced on
+  // every sync that reads them, and the portfolio's value per day. New tables only: nothing that
+  // existed before is read differently, and an older version simply does not look at them.
+  db.exec(`CREATE TABLE IF NOT EXISTS sec_holdings (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    security_id TEXT NOT NULL, name TEXT NOT NULL, quantity REAL, price REAL,
+    value INTEGER NOT NULL, cost INTEGER, profit INTEGER, return_pct REAL,
+    currency TEXT NOT NULL DEFAULT 'ILS', as_of TEXT NOT NULL, UNIQUE (connection_id, security_id))`);
+  db.exec(`CREATE TABLE IF NOT EXISTS sec_snapshots (connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    date TEXT NOT NULL, value INTEGER NOT NULL, cost INTEGER, PRIMARY KEY (connection_id, date))`);
 
   // Full account numbers -> last-4 + HMAC (upgrades data written by earlier versions).
   const plainAccounts = db.prepare("SELECT id, type, account_number FROM accounts WHERE account_number NOT LIKE 'h:%'").all();
@@ -325,7 +335,9 @@ function migrate(kind, db) {
   // re-run auto categorisation on every row the user did not set. User choices stay.
   // v3: AI tools, software, streaming and household are their own categories, and a known merchant
   // beats the card company's sector (Anthropic was "bills", Canva "leisure").
-  const CATEGORIES_VERSION = 3;
+  // v4: bank rows about securities (buying, selling, custody fees) are their own neutral category:
+  // until now a sale counted as income and a purchase as an expense.
+  const CATEGORIES_VERSION = 4;
   const cv = Number(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get()?.value || 1);
   if (cv < CATEGORIES_VERSION) {
     const rules = loadRules(db);

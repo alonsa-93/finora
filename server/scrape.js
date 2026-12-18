@@ -3,6 +3,7 @@
 import { launchScrapeBrowser } from './browser.js';
 import { scrub } from './errors.js';
 import { wrapLoginForCodes, trackCredentialsSent } from './login-wait.js';
+import { attachSecurities } from './sec-learn.js';
 
 export const CONNECTION_TIMEOUT_MS = 8 * 60 * 1000;
 
@@ -28,8 +29,9 @@ const secretsOf = (credentials) => Object.values(credentials || {}).filter((v) =
  * @param {{ companyId, startDate: string, executablePath, credentials: object, timeoutMs?, onProgress?,
  *   interactive?: boolean (visible window; the user types a one-time code into the site itself),
  *   profileDir?: string (this connection's persistent browser profile, so the site recognises the device),
+ *   securities?: { mode: 'learn' } | { mode: 'read', recipes } (the bank's portfolio: sec-learn.js), today?: string,
  *   onBrowser?: (pid) => void, signal?: AbortSignal }} job
- * @returns {Promise<{ success, accounts?, errorType?, errorMessage?, loggedIn, credentialsSent }>} errorMessage
+ * @returns {Promise<{ success, accounts?, securities?, errorType?, errorMessage?, loggedIn, credentialsSent }>} errorMessage
  *   is scrubbed. credentialsSent is false only when the scrape certainly stopped before the login
  *   details were typed (see login-wait.trackCredentialsSent); true or null otherwise.
  */
@@ -41,6 +43,7 @@ export async function runScrape(job) {
   let loggedIn = false;
   // Nothing can be sent before the scraper exists (browser launch); from then on the tracker decides.
   let credentialsSent = () => false;
+  const securities = { value: null };
   let result;
   try {
     if (job.signal?.aborted) throw new Error('aborted');
@@ -64,6 +67,7 @@ export async function runScrape(job) {
     });
     credentialsSent = trackCredentialsSent(scraper);
     wrapLoginForCodes(scraper, { companyId: job.companyId, interactive: !!job.interactive });
+    if (job.securities) attachSecurities(scraper, job, securities);
     scraper.onProgress((_company, payload) => {
       if (payload?.type === 'LOGIN_SUCCESS') loggedIn = true;
       job.onProgress?.(payload?.type);
@@ -80,7 +84,7 @@ export async function runScrape(job) {
     try { await scraper.terminate(false); } catch { /* ignore */ }
   }
   if (session) await session.close();
-  if (result?.success) return { success: true, accounts: result.accounts || [], loggedIn };
+  if (result?.success) return { success: true, accounts: result.accounts || [], loggedIn, securities: securities.value };
   return {
     success: false,
     errorType: String(result?.errorType || 'GENERIC'),

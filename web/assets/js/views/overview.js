@@ -1,29 +1,29 @@
-// סקירה: "how is this month, and what do I need to do?" Top to bottom, every fact once:
-//  1. the month in one card: what went out, against the same days of a normal month, and where it is heading
-//  2. in the bank, and what will leave it (position.js ledgerCard): the balance, every known charge
-//     until one date, what stays. The rows add up to the bottom line.
-//  3. "כדאי לבדוק": ONE list, the biggest money first, each with what to do (position.js checksPanel)
+// סקירה: "where do I stand right now, and what do I need to do?" Top to bottom, every fact once:
+//  1. three tiles about now: what is in the bank, what has built up on the cards since their last
+//     charge, and what came into the bank since the 1st of the month
+//  2. the usual monthly income, and the securities portfolio (its own tab has the detail)
+//  3. "כדאי לבדוק": ONE list, the biggest money first (position.js checksPanel), beside the bank
+//     ledger: every known charge until one date, and what stays (position.js ledgerCard)
 //  4. where the money went: categories against the same days of a normal month, and the biggest merchants
-//  5. "לאורך זמן", closed by default and remembered: bank balance, card bills, 12 months, the pace of the month
+// A month is counted as the money moves: bank rows from the 1st, card rows by the cycle that bills
+// them (from the card's charge day; see server/analytics.js "The card cycle").
 // "A normal month" has one meaning on this screen: the average of the three full months before (summary.normal).
-// A month that ended, or a longer period, shows 1, 3 (a month only) and 4 for that time; 2 is about today.
+// A month that ended, or a longer period, shows one card about that time, then 3 (a month only) and 4.
 import { h, icon, mount, avatarOf } from '../dom.js';
 import { api } from '../api.js';
 import { state, rememberMerchants, on } from '../store.js';
 import { go } from '../router.js';
 import { setWhere } from '../shell.js';
 import { startSync } from '../sync.js';
-import { cumulativeChart, monthlyChart, chartPanel, legend } from '../charts.js';
 import {
-  isNum, money, monthLabel, monthName, shiftMonth, dateLong, dateShort, relativeTime, intText, todayIso,
+  isNum, money, monthLabel, monthName, dateLong, dateShort, relativeTime, intText, todayIso, pctText,
 } from '../format.js';
 import { syncLine, monthStepper, errorState, pageHead } from './common.js';
 import { selectBox } from '../listbox.js';
 import { openPopover } from '../layers.js';
 import { rangeCalendar } from '../rangecal.js';
 import { openMonthsPicker, monthsText } from '../monthpick.js';
-import { getPref, setPref } from '../prefs.js';
-import { ledgerCard, checksPanel, positionTrends } from './position.js';
+import { ledgerCard, checksPanel } from './position.js';
 import { openConnectDialog } from './connect.js';
 // The dashboard's period: one calendar month (this one, or one picked), a rolling window, the year
 // so far, several months picked together, or a date range. It lives in the URL.
@@ -59,9 +59,9 @@ function periodName(sm) {
   }
 }
 const prevPeriodName = (sm) => (sm.period?.kind === 'months' ? 'אותם חודשים בשנה הקודמת' : 'התקופה הקודמת');
-/** Transactions behind a figure: the same month, months or dates. */
+/** Transactions behind a figure: the same month (counted as the overview counts it), months or dates. */
 function txOf(sm, extra = {}) {
-  if (sm.mode !== 'period') return { month: sm.month, ...extra };
+  if (sm.mode !== 'period') return { month: sm.month, ...(sm.cycle ? { cycle: 1 } : {}), ...extra };
   if (sm.period.kind === 'months') return { months: sm.period.months.join(','), ...extra };
   return { from: sm.period.from, to: sm.period.to, ...extra };
 }
@@ -94,8 +94,6 @@ export function mountOverview(container, params) {
 
   const view = h('div', { class: 'ov' });
   container.replaceChildren(view);
-  // The two charts of the bank and the cards keep their own months and load when "לאורך זמן" opens.
-  const trends = positionTrends();
 
   async function load() {
     ctrl?.abort();
@@ -105,13 +103,14 @@ export function mountOverview(container, params) {
     const soft = (p) => p.catch((e) => { if (e.name === 'AbortError') throw e; return { error: e }; });
     const isPeriod = Boolean(q.period || q.months || q.from || q.to);
     const isNow = !isPeriod && (!month || month === todayIso().slice(0, 7));
-    let summary, pos = null, checks = null;
+    let summary, pos = null, checks = null, sec = null;
     try {
-      [summary, pos, checks] = await Promise.all([
+      [summary, pos, checks, sec] = await Promise.all([
         api.summary(isPeriod ? q : (month || undefined), { signal }),
-        // The ledger and the checks are about today: only with the running month.
+        // The balances, the ledger, the checks and the portfolio are about today: only with the running month.
         isNow ? soft(api.position(undefined, { signal })) : null,
         !isNow && !isPeriod ? soft(api.checks(month, { signal })) : null,
+        isNow ? soft(api.securities({ signal })) : null,
       ]);
     } catch (e) {
       if (e.name === 'AbortError') return;
@@ -123,7 +122,7 @@ export function mountOverview(container, params) {
     state.availableMonths = summary.availableMonths || [];
     rememberMerchants((summary.topMerchants || []).map((m) => m.description));
     setWhere('overview', summary.mode === 'period' ? periodName(summary) : monthLabel(summary.month));
-    render(summary, pos, checks);
+    render(summary, pos, checks, sec);
   }
 
   /* ---------- header: greeting, the ONE period control of the screen, sync ---------- */
@@ -189,20 +188,25 @@ export function mountOverview(container, params) {
     const sk = (hgt) => h('div', { class: 'sk', style: { height: hgt, borderRadius: '24px' } });
     mount(view, header(null), h('div', { class: 'page ov-pad', 'aria-busy': 'true' },
       h('span', { class: 'sr-only', role: 'status' }, 'טוען את הסקירה…'),
-      h('div', { class: 'ov-top' }, sk('340px'), sk('340px')), sk('220px')));
+      h('div', { class: 'ov-tiles' }, sk('230px'), sk('230px'), sk('230px')), h('div', { class: 'ov-top' }, sk('300px'), sk('300px'))));
   }
 
-  function render(sm, pos, checks) {
+  function render(sm, pos, checks, sec) {
     const P = sm.mode === 'period';
     const now = !P && sm.isCurrentMonth;
     let top;
     let below = null;
     if (now) {
-      const side = pos && !pos.error ? ledgerCard(pos, { normalIncome: sm.normal?.income })
+      const ok = pos && !pos.error ? pos : null;
+      const side = ok ? ledgerCard(pos, { normalIncome: sm.normal?.income })
         : h('section', { class: 'panel' }, h('p', { class: 'empty-line' }, `לא הצלחנו לטעון את מצב הבנק. ${pos?.error?.message || ''}`));
-      // the month and what to check in the wide column, the bank ledger (long, row by row) beside them
-      top = h('div', { class: 'ov-top' },
-        h('div', { class: 'ov-main' }, monthCard(sm), checksPanel(pos?.checks, { error: pos?.error || null })), side);
+      // now, in three tiles; under them what usually comes in and the portfolio; then what to check
+      // in the wide column, the bank ledger (long, row by row) beside it
+      top = [
+        h('div', { class: 'ov-tiles' }, bankTile(ok), cardsTile(ok, sm), incomeTile(sm)),
+        h('div', { class: 'ov-tiles two' }, usualIncomeTile(sm), securitiesTile(sec)),
+        h('div', { class: 'ov-top' }, h('div', { class: 'ov-main' }, checksPanel(pos?.checks, { error: pos?.error || null })), side),
+      ];
     } else if (!P) {
       // a month that ended: its own checks, full width under the card (the ledger is about today)
       top = h('div', { class: 'ov-top one' }, monthCard(sm));
@@ -216,8 +220,7 @@ export function mountOverview(container, params) {
     mount(view, header(sm), h('div', { class: 'page ov-pad' },
       noDataNotice(sm),
       top, below,
-      h('div', { class: 'ov-row ov-where' }, categoriesPanel(sm, flagged), merchantsPanel(sm)),
-      overTime(sm)));
+      h('div', { class: 'ov-row ov-where' }, categoriesPanel(sm, flagged), merchantsPanel(sm))));
   }
 
   /** Live slot: repainted on sync/reference events so "sync now" turns into "syncing…" and then into the result. */
@@ -257,7 +260,123 @@ export function mountOverview(container, params) {
     return h('div', { class: ['notice', failed.length && !state.sync?.running ? 'bad' : null], role: 'status' }, h('span', null, text), action);
   }
 
-  /* ---------- 1. the month in one card (the coral hero) ---------- */
+  /* ---------- 1. now: the bank, the cards, what came in ---------- */
+  const tileHead = (id, ico, label) => h('h2', { class: 'tile-k', id }, h('span', { class: 'tile-ico', 'aria-hidden': 'true' }, icon(ico)), label);
+  const tileRows = (rows) => (rows.length ? h('ul', { class: 'tile-rows' }, rows) : null);
+
+  /** What is in the bank right now: the headline of the screen. */
+  function bankTile(pos) {
+    const b = pos?.bank;
+    if (!b?.hasData) {
+      return h('section', { class: 'tile hero tile-hero', 'aria-labelledby': 'tb-h' }, tileHead('tb-h', 'bank', 'בחשבון הבנק עכשיו'),
+        h('p', { class: 'tile-s' }, pos ? 'אין עדיין חשבון בנק מחובר.' : 'לא הצלחנו לטעון את יתרת הבנק.'),
+        pos ? h('div', { class: 'tile-foot' }, h('button', { class: 'pill-solid', type: 'button', onclick: () => go('settings', { add: 1 }) }, icon('plus'), 'חיבור חשבון בנק')) : null);
+    }
+    const accounts = b.accounts || [];
+    const after = pos.cards?.hasData && isNum(pos.afterCards) ? pos.afterCards : null;
+    return h('section', { class: 'tile hero tile-hero', 'aria-labelledby': 'tb-h' }, tileHead('tb-h', 'bank', 'בחשבון הבנק עכשיו'),
+      h('p', { class: ['tile-v', b.current < 0 ? 'neg' : null] }, money(b.current, { decimals: 0, sign: b.current < 0 ? 'negative' : 'none' })),
+      h('p', { class: 'tile-s' }, b.asOf ? `עודכן ${relativeTime(b.asOf)}` : 'לפי הסנכרון האחרון'),
+      accounts.length > 1 ? tileRows(accounts.map((a) => h('li', null, h('bdi', { class: 'tr-n' }, a.name), h('span', { class: 'tr-v' }, money(a.balance, { decimals: 0 }))))) : null,
+      after !== null ? h('p', { class: 'tile-foot tile-line' }, 'אחרי חיובי האשראי שנצברו: ',
+        h('strong', null, money(after, { decimals: 0, sign: after < 0 ? 'negative' : 'none' }))) : null);
+  }
+
+  /** What has built up on the cards since each one's last charge: the bill that is on its way. */
+  function cardsTile(pos, sm) {
+    const c = pos?.cards;
+    if (!c?.hasData) {
+      return h('section', { class: 'tile panel', 'aria-labelledby': 'tc-h' }, tileHead('tc-h', 'card', 'נצבר בכרטיסי האשראי'),
+        h('p', { class: 'tile-s' }, pos ? 'אין עדיין כרטיס אשראי מחובר.' : 'לא הצלחנו לטעון את חיובי האשראי.'));
+    }
+    const cyc = new Map((sm.cycle?.cards || []).map((x) => [x.accountId, x]));
+    const cards = c.cards || [];
+    const one = cards.length === 1 ? cyc.get(cards[0].id) : null;
+    const since = sm.cycle?.sameDay || one ? `מאז החיוב האחרון, ב-${dateShort((one || sm.cycle).from)}` : 'מאז החיוב האחרון של כל כרטיס';
+    const row = (card) => {
+      const k = cyc.get(card.id);
+      const when = [k ? `מ-${dateShort(k.from)}` : null, card.nextChargeDate ? `יירד ב-${dateShort(card.nextChargeDate)}` : null].filter(Boolean).join(' · ');
+      return h('li', null, h('button', { type: 'button', class: 'tr-btn', title: 'התנועות שנצברו בכרטיס',
+        onclick: () => go('transactions', { month: sm.month, ...(sm.cycle ? { cycle: 1 } : {}), accountId: card.id }) },
+      h('span', { class: 'tr-n' }, h('bdi', null, card.name), when ? h('span', { class: 'tr-s' }, when) : null),
+      h('span', { class: 'tr-v' }, money(card.current, { decimals: 0 }))));
+    };
+    const usual = isNum(c.average) && c.averageMonths
+      ? h('p', { class: 'tile-foot tile-line' }, 'חיוב חודשי רגיל: ', h('strong', null, money(c.average, { decimals: 0 })),
+        ` (ממוצע ${c.averageMonths === 1 ? 'של חודש אחד' : `של ${intText(c.averageMonths)} חודשים`})`) : null;
+    return h('section', { class: 'tile panel', 'aria-labelledby': 'tc-h' }, tileHead('tc-h', 'card', 'נצבר בכרטיסי האשראי'),
+      h('p', { class: 'tile-v' }, money(c.current, { decimals: 0 })),
+      h('p', { class: 'tile-s' }, since),
+      tileRows(cards.map(row)), usual);
+  }
+
+  /** What came into the bank since the 1st of the month, row by row. */
+  function incomeTile(sm) {
+    const inc = sm.income || { items: [], count: 0 };
+    const total = Math.round(sm.totals?.income || 0);
+    const n = sm.normal;
+    const items = inc.items.slice(0, 3);
+    const more = inc.count - items.length;
+    return h('section', { class: 'tile panel', 'aria-labelledby': 'ti-h' }, tileHead('ti-h', 'arrowDownIn', `נכנס לחשבון מאז ${dateShort(`${sm.month}-01`)}`),
+      h('p', { class: 'tile-v gain' }, money(total, { decimals: 0 })),
+      h('p', { class: 'tile-s' }, n ? ['בחודש רגיל נכנסים עד ה-', intText(sm.dayOfMonth), ': ', money(n.incomeToDate, { decimals: 0 })] : 'עוד אין חודש מלא להשוות אליו'),
+      items.length ? tileRows([
+        ...items.map((x) => h('li', null, h('span', { class: 'tr-n' }, h('bdi', null, x.description), h('span', { class: 'tr-s' }, dateShort(x.date))), h('span', { class: 'tr-v' }, money(x.amount, { decimals: 0 })))),
+        more > 0 ? h('li', { class: 'tr-more' }, more === 1 ? 'ועוד הכנסה אחת' : `ועוד ${intText(more)} הכנסות`) : null,
+      ].filter(Boolean)) : h('p', { class: 'tile-s' }, 'עוד לא נכנס כסף החודש.'),
+      h('div', { class: 'tile-foot' }, h('button', { class: 'link', type: 'button', onclick: () => go('transactions', txOf(sm, { kind: 'income' })) }, 'לכל ההכנסות של החודש')));
+  }
+
+  /* ---------- 2. what usually comes in, and the portfolio ---------- */
+  function usualIncomeTile(sm) {
+    const inc = sm.income || {};
+    if (!isNum(inc.average) || !inc.averageMonths) {
+      return h('section', { class: 'tile panel tile-wide', 'aria-labelledby': 'tu-h' }, tileHead('tu-h', 'calendar', 'הכנסה חודשית ממוצעת'),
+        h('p', { class: 'tile-s' }, 'הממוצע יופיע אחרי חודש מלא אחד של נתונים.'));
+    }
+    // the full months behind the average, the oldest on the right; the running month is not one of them
+    const months = inc.months || [];
+    const max = Math.max(1, inc.average, ...months.map((m) => m.income || 0));
+    const bars = months.length > 1 ? h('ol', { class: 'inc-bars', 'aria-label': 'ההכנסה בכל חודש' },
+      months.map((m) => h('li', null, h('button', { type: 'button', class: 'inc-bar', title: `${monthLabel(m.month)}: ${Math.round(m.income || 0).toLocaleString('he-IL')} ₪`,
+        'aria-label': `${monthLabel(m.month)}: ${Math.round(m.income || 0).toLocaleString('he-IL')} שקלים`, onclick: () => go('overview', { month: m.month }) },
+      h('span', { class: 'inc-fill', style: { height: `${Math.max(3, ((m.income || 0) / max) * 100)}%` } }),
+      h('span', { class: 'inc-m', 'aria-hidden': 'true' }, monthName(m.month).slice(0, 3))))),
+      h('li', { class: 'inc-avg', 'aria-hidden': 'true', style: { bottom: `calc(18px + (100% - 18px) * ${inc.average / max})` } })) : null;
+    const range = isNum(inc.low) && isNum(inc.high) && inc.averageMonths > 1 && Math.round(inc.low) !== Math.round(inc.high)
+      ? [' · בין ', money(inc.low, { decimals: 0 }), ' ל-', money(inc.high, { decimals: 0 })] : null;
+    return h('section', { class: 'tile panel tile-wide', 'aria-labelledby': 'tu-h' },
+      h('div', { class: 'tile-col' }, tileHead('tu-h', 'calendar', 'הכנסה חודשית ממוצעת'),
+        h('p', { class: 'tile-v' }, money(inc.average, { decimals: 0 })),
+        h('p', { class: 'tile-s' }, inc.averageMonths === 1 ? 'לפי החודש המלא האחרון' : `ממוצע של ${intText(inc.averageMonths)} החודשים המלאים האחרונים`, range)),
+      bars);
+  }
+
+  /** The portfolio in one tile; the tab has every security. */
+  function securitiesTile(sec) {
+    const open = h('button', { class: 'link', type: 'button', onclick: () => go('securities') }, 'לכרטיסיית ניירות הערך');
+    const head = tileHead('ts-h', 'chart', 'תיק ניירות הערך עכשיו');
+    if (!sec || sec.error) {
+      return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
+        h('p', { class: 'tile-s' }, 'לא הצלחנו לטעון את נתוני ניירות הערך.'), h('div', { class: 'tile-foot' }, open));
+    }
+    if (!sec.hasHoldings) {
+      return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
+        h('p', { class: 'tile-s' }, sec.hasMoves ? 'שווי התיק עוד לא נמשך מהבנק. ההפקדות והמשיכות כבר מחושבות מתנועות החשבון.' : 'עוד לא נמשכו נתוני ניירות ערך מהבנק.'),
+        h('div', { class: 'tile-foot' }, open));
+    }
+    const p = sec.profit;
+    const up = p >= 0;
+    return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
+      h('p', { class: 'tile-v' }, money(sec.value, { decimals: 0 })),
+      h('p', { class: 'tile-s' }, sec.asOf ? `נכון ל-${dateShort(sec.asOf)}` : null),
+      isNum(p) ? h('p', { class: 'tile-line' }, up ? 'רווח כולל: ' : 'הפסד כולל: ',
+        h('strong', { class: up ? 'gain' : 'loss' }, money(Math.abs(p), { decimals: 0 })),
+        isNum(sec.returnPct) ? [' (', h('bdi', { class: 'num' }, `${up ? '+' : '−'}${pctText(sec.returnPct, { digits: 1 })}`), ')'] : null) : null,
+      h('div', { class: 'tile-foot' }, open));
+  }
+
+  /* ---------- a month that ended, or a period: one card (the coral hero) ---------- */
   // Whole shekels, and the difference is taken from the rounded figures: what is on screen adds up.
   function monthCard(sm) {
     const t = sm.totals || {};
@@ -288,10 +407,19 @@ export function mountOverview(container, params) {
             money(now ? net : Math.abs(net), { sign: now ? 'always' : 'none', decimals: 0 }), net < 0 ? 'neg' : null),
           n ? stat('calendar', 'בחודש רגיל', ['נכנס ', money(n.income, { decimals: 0 }), ' · יוצא ', money(n.expenses, { decimals: 0 })]) : null),
         n ? h('p', { class: 'hero-note' }, `חודש רגיל: הממוצע של ${n.months.length === 1 ? monthName(n.months[0]) : monthsList(n.months)}.`) : null,
+        !P && sm.cycle ? h('p', { class: 'hero-note' }, cycleNote(sm)) : null,
         h('div', { class: 'hero-actions' },
           h('button', { class: 'pill-solid', type: 'button', onclick: () => go('transactions', txOf(sm, { kind: 'spending' })) },
             P ? 'לכל ההוצאות בתקופה' : `לכל ההוצאות של ${monthName(sm.month)}`, icon('chevron')),
           h('button', { class: 'pill-ghost', type: 'button', onclick: () => go('transactions', txOf(sm, { kind: 'income' })) }, 'ההכנסות'))));
+  }
+
+  /** How the month's card rows are counted: by the cycle that bills them. */
+  function cycleNote(sm) {
+    const c = sm.cycle;
+    const span = (x) => `${dateShort(x.from)} עד ${dateShort(x.to)}`;
+    if (c.sameDay || c.cards.length === 1) return `הבנק מה-1 בחודש, כרטיסי האשראי לפי מחזור החיוב: ${span(c)}.`;
+    return `הבנק מה-1 בחודש, כל כרטיס לפי מחזור החיוב שלו: ${c.cards.map((x) => `${x.name} ${span(x)}`).join(', ')}.`;
   }
 
   /** How far from usual, in shekels. Under 5% (and under 150 ₪) is "as usual": no false alarm, no false calm. */
@@ -385,6 +513,7 @@ export function mountOverview(container, params) {
     return h('section', { class: 'panel cat-panel', 'aria-labelledby': 'cat-h' },
       h('div', { class: 'panel-head' }, h('h2', { id: 'cat-h' }, 'לאן הלך הכסף'),
         h('span', { class: 'sub' }, P ? periodName(sm) : now ? `${monthName(sm.month)} עד היום` : monthLabel(sm.month))),
+      !P && sm.cycle ? h('p', { class: 'panel-sub' }, cycleNote(sm)) : null,
       cats.length ? h('table', { class: 'grid-table cat-table' },
         h('thead', null, h('tr', null, h('th', null, 'קטגוריה'), h('th', { class: 'bar-cell' }, h('span', { class: 'sr-only' }, 'הסכום מול הרגיל')), h('th', { class: 'num-col' }, 'סכום'), h('th', null, cmpHead))),
         tbody, tfoot) : h('p', { class: 'empty-line' }, P ? 'אין הוצאות בתקופה הזו.' : 'אין הוצאות בחודש הזה.'));
@@ -455,69 +584,7 @@ export function mountOverview(container, params) {
         : h('p', { class: 'empty-line' }, sm.mode === 'period' ? 'אין בתי עסק בתקופה הזו.' : 'אין עדיין בתי עסק בחודש הזה.'));
   }
 
-  /* ---------- 5. over time: closed by default, remembered ---------- */
-  function overTime(sm) {
-    const body = h('div', { class: 'ov-deep-body', id: 'ov-deep' });
-    let isOpen = getPref('ovDeep', false);
-    const toggle = h('button', { class: 'ov-deep-toggle', type: 'button', 'aria-controls': 'ov-deep' });
-    const paint = () => {
-      toggle.setAttribute('aria-expanded', String(isOpen));
-      mount(toggle, h('span', { class: 'odt-t' }, 'לאורך זמן'),
-        h('span', { class: 'odt-s' }, 'יתרת הבנק יום אחר יום, חיובי האשראי לפי חודש, הכנסות מול הוצאות ב-12 החודשים האחרונים'),
-        icon('chevronDown', isOpen ? 'odt-ico open' : 'odt-ico'));
-      body.hidden = !isOpen;
-      if (isOpen && !body.childElementCount) {
-        mount(body, trends.el,
-          h('div', { class: 'ov-row' },
-            chartPanel({
-              title: 'הכנסות מול הוצאות',
-              sub: '12 החודשים האחרונים, הישן מימין. לחיצה על חודש פותחת אותו',
-              className: 'ov-months',
-              legend: legend([['k-in', 'הכנסות'], ['k-out', 'הוצאות']]),
-              chart: monthlyChart({ monthly: sm.monthly || [], selected: sm.mode === 'period' ? null : sm.month, onPick: (m) => go('overview', { month: m }) }),
-            }),
-            paceBlock(sm)));
-        if (!trends.started) trends.load();
-      }
-    };
-    toggle.addEventListener('click', () => { isOpen = !isOpen; setPref('ovDeep', isOpen); paint(); });
-    paint();
-    return h('section', { class: 'ov-deep', 'aria-label': 'לאורך זמן' }, toggle, body);
-  }
-
-  /** Day by day inside the month (or a short period), against the one before. */
-  function paceBlock(sm) {
-    if (sm.mode === 'period' && !sm.daily) {
-      return chartPanel({
-        title: 'חודש אחר חודש בתקופה',
-        sub: `הכנסות והוצאות בכל חודש${(sm.periodMonthly || []).length > 1 ? ', הישן מימין' : ''}${(sm.periodMonthly || []).some((m) => m.partial) ? '. חודש שהתקופה מכסה רק חלק ממנו נראה נמוך יותר' : ''}`,
-        className: 'pace-panel',
-        legend: legend([['k-in', 'הכנסות'], ['k-out', 'הוצאות']]),
-        chart: monthlyChart({ monthly: sm.periodMonthly || [], selected: null, onPick: (m) => go('overview', { month: m }) }),
-      });
-    }
-    const P = sm.mode === 'period';
-    const now = !P && sm.isCurrentMonth;
-    const prevName = P ? prevPeriodName(sm) : monthName(shiftMonth(sm.month, -1));
-    const chart = cumulativeChart({
-      daily: sm.daily || [], forecast: P ? null : sm.forecast, isCurrentMonth: now, dayOfMonth: P ? sm.days : sm.dayOfMonth,
-      nowLabel: P ? 'התקופה' : now ? 'החודש' : monthName(sm.month), prevLabel: prevName, height: 210,
-    });
-    const body = h('div', { id: 'cum-body' }, chart.el);
-    let showTable = false;
-    const toggle = h('button', { class: 'btn ghost small', type: 'button', 'aria-controls': 'cum-body', 'aria-pressed': 'false' }, icon('table'), 'טבלה');
-    toggle.addEventListener('click', () => {
-      showTable = !showTable;
-      body.replaceChildren(showTable ? h('div', { class: 'chart-table' }, chart.table) : chart.el);
-      toggle.setAttribute('aria-pressed', String(showTable));
-    });
-    return h('section', { class: 'panel pace-panel', 'aria-labelledby': 'pace-h' },
-      h('div', { class: 'panel-head' }, h('h2', { id: 'pace-h' }, 'ההוצאה יום אחר יום'), h('span', { class: 'grow' }), chart.table ? toggle : null),
-      h('p', { class: 'panel-sub' }, `סכום מצטבר, מול ${prevName}`),
-      body);
-  }
-
-  offs.push(on('data-changed', () => { trends.reload(); load(); }));
+  offs.push(on('data-changed', () => load()));
   offs.push(on('sync', paintNotice), on('reference', paintNotice));
   load();
 

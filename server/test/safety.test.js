@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { backupOnVersionChange, hasUserData, listBackups, agentSandboxReason, agentSandboxMessage, BACKUP_DIR, VERSION_FILE } from '../safety.js';
 import { defaultDataDir } from '../config.js';
 
@@ -116,4 +117,73 @@ test('sandbox: both entry points check it before touching the data folder', () =
   const main = readFileSync(new URL('../electron/main.mjs', here), 'utf8');
   assert.ok(main.indexOf('agentSandboxMessage()') > 0 && main.indexOf('agentSandboxMessage()') < main.indexOf('defaultDataDir('),
     'main.mjs: before the data folder is chosen');
+});
+
+// An existing data folder, as the version before securities left it, opened by this version: every
+// connection, account and row is still there, the new tables are added beside them, and only the
+// automatic category of rows about securities changes.
+test('upgrade: an existing folder gets the securities tables and category without losing a connection or a row', () => {
+  const dir = scratch();
+  const here = new URL('..', import.meta.url);
+  const env = { ...process.env, FINORA_DATA_DIR: dir, FINORA_QUIET: '1' };
+  const run = (code) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: 60000 });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout.trim().split('\n').pop());
+  };
+  const db = JSON.stringify(new URL('db.js', here).href);
+  const store = JSON.stringify(new URL('store.js', here).href);
+  try {
+    const before = run(`
+      const { openDb, closeAll } = await import(${db});
+      const store = await import(${store});
+      const d = openDb('real');
+      const now = '2026-11-13T08:00:00.000Z';
+      const conn = Number(d.prepare("INSERT INTO connections (company_id, nickname, cred_blob, cred_uuid, created_at, last_status) VALUES ('hapoalim', 'הבנק שלי', ?, 'u', ?, 'ok')").run(Buffer.from('sealed'), now).lastInsertRowid);
+      const acc = store.upsertAccount(d, { connectionId: conn, companyId: 'hapoalim', type: 'bank', accountNumber: '12-170-123456', balance: 500000, now });
+      const t = (o) => ({ identifier: null, processedDate: o.date, memo: null, originalAmount: o.amount, originalCurrency: 'ILS', instNumber: null, instTotal: null, status: 'completed', providerCategory: null, ...o });
+      store.ingestTransactions(d, { accountId: acc, accountType: 'bank', windowStart: '2026-01-01', now, txns: [
+        t({ date: '2026-10-01', description: 'משכורת', amount: 1500000 }),
+        t({ date: '2026-10-05', description: 'מכירת ני"ע - לאומי', amount: 300000 }),
+        t({ date: '2026-10-06', description: 'קניית ני"ע - קרן מחקה', amount: -150000 }),
+        t({ date: '2026-10-07', description: 'פדיון מק"מ', amount: 90000 }),
+      ] });
+      // as the older version left them: a sale is income, a purchase an expense, and one row the user filed by hand
+      d.prepare("UPDATE transactions SET category = 'salary', category_source = 'auto' WHERE description LIKE 'מכירת%'").run();
+      d.prepare("UPDATE transactions SET category = 'other', category_source = 'auto' WHERE description LIKE 'קניית%'").run();
+      d.prepare("UPDATE transactions SET category = 'salary', category_source = 'user' WHERE description LIKE 'פדיון%'").run();
+      d.exec('DROP TABLE sec_holdings; DROP TABLE sec_snapshots;');
+      d.prepare("UPDATE settings SET value = '3' WHERE key = 'categories_version'").run();
+      const rows = d.prepare('SELECT COUNT(*) n FROM transactions').get().n;
+      closeAll();
+      console.log(JSON.stringify({ rows }));`);
+    assert.equal(before.rows, 4);
+    assert.ok(readdirSync(dir).some((f) => f.startsWith('real.db')), 'the folder holds a saved database');
+
+    const after = run(`
+      const { openDb, closeAll } = await import(${db});
+      const d = openDb('real');
+      const cat = (like) => ({ ...d.prepare('SELECT category, category_source FROM transactions WHERE description LIKE ?').get(like) });
+      const out = {
+        connections: d.prepare('SELECT company_id, nickname, last_status, length(cred_blob) AS cred FROM connections').all().map((r) => ({ ...r })),
+        accounts: d.prepare('SELECT COUNT(*) n FROM accounts').get().n,
+        balance: d.prepare('SELECT balance FROM accounts').get().balance,
+        rows: d.prepare('SELECT COUNT(*) n FROM transactions').get().n,
+        tables: d.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sec_%' ORDER BY name").all().map((r) => r.name),
+        sale: cat('מכירת%'), buy: cat('קניית%'), mine: cat('פדיון%'), salary: cat('משכורת'),
+        version: d.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get().value,
+      };
+      closeAll();
+      console.log(JSON.stringify(out));`);
+    assert.deepEqual(after.connections, [{ company_id: 'hapoalim', nickname: 'הבנק שלי', last_status: 'ok', cred: 6 }], 'the connection and its sealed details are untouched');
+    assert.equal(after.accounts, 1);
+    assert.equal(after.balance, before.balance ?? after.balance);
+    assert.equal(after.rows, 4);
+    assert.deepEqual(after.tables, ['sec_holdings', 'sec_snapshots']);
+    assert.deepEqual(after.sale, { category: 'investments', category_source: 'auto' });
+    assert.deepEqual(after.buy, { category: 'investments', category_source: 'auto' });
+    assert.deepEqual(after.mine, { category: 'salary', category_source: 'user' }, "the user's own choice stays");
+    assert.deepEqual(after.salary, { category: 'salary', category_source: 'auto' });
+    assert.equal(after.version, '4');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

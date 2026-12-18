@@ -21,7 +21,7 @@ import { openMonthsPicker, monthsText } from '../monthpick.js';
 
 const PAGE = 100;
 const ROW_H = 52;   // keep in step with --tx-row-h (PageUp / PageDown step)
-const FILTER_KEYS = ['q', 'month', 'months', 'from', 'to', 'accountId', 'category', 'direction', 'kind', 'ids', 'from_insight'];
+const FILTER_KEYS = ['q', 'month', 'months', 'from', 'to', 'accountId', 'category', 'direction', 'kind', 'ids', 'from_insight', 'cycle'];
 // kind: the exact rows behind the overview figures (server: repo.js SPENDING_SQL / INCOME_SQL).
 const KIND_LABEL = { spending: 'הוצאות שנספרות בסקירה', income: 'הכנסות שנספרות בסקירה' };
 const COLS = [
@@ -261,7 +261,8 @@ export function mountTransactions(container, params) {
     if (filters.from_insight) list.push(chip('מתוך מסקנה', filters.from_insight, ['from_insight', 'ids']));
     else if (filters.ids) list.push(chip('תנועות נבחרות', `${filters.ids.split(',').length}`, ['ids']));
     if (filters.q) list.push(chip('חיפוש', filters.q, ['q']));
-    if (filters.month) list.push(chip('חודש', monthLabel(filters.month), ['month']));
+    // cycle: the month as the overview counts it (bank rows by date, card rows by the cycle that bills them)
+    if (filters.month) list.push(chip('חודש', filters.cycle ? `${monthLabel(filters.month)} · אשראי לפי מחזור החיוב` : monthLabel(filters.month), ['month', 'cycle']));
     if (filters.months) list.push(chip(filters.months.includes(',') ? 'חודשים' : 'חודש', monthsText(filters.months.split(',')), ['months']));
     if (filters.from || filters.to) list.push(chip('תאריכים', `${filters.from ? dateFull(filters.from) : 'ההתחלה'} עד ${filters.to ? dateFull(filters.to) : 'היום'}`, ['from', 'to']));
     if (filters.accountId) list.push(chip('חשבון', accountText(state.accounts.find((a) => String(a.id) === String(filters.accountId))?.name || filters.accountId), ['accountId']));
@@ -284,7 +285,7 @@ export function mountTransactions(container, params) {
 
   function periodText() {
     if (filters.from_insight) return `מתוך מסקנה: ${filters.from_insight}`;
-    if (filters.month) return monthLabel(filters.month);
+    if (filters.month) return filters.cycle ? `${monthLabel(filters.month)} · אשראי לפי מחזור החיוב` : monthLabel(filters.month);
     if (filters.months) return monthsText(filters.months.split(','));
     if (filters.from || filters.to) return `${filters.from ? dateFull(filters.from) : 'מההתחלה'} – ${filters.to ? dateFull(filters.to) : 'היום'}`;
     return 'כל התקופות';

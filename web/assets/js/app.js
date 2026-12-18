@@ -15,6 +15,7 @@ import { mountOverview } from './views/overview.js';
 import { mountTransactions } from './views/transactions.js';
 import { mountRecurring } from './views/recurring.js';
 import { mountAnnual } from './views/annual.js';
+import { mountSecurities } from './views/securities.js';
 import { mountSettings } from './views/settings.js';
 import { mountChat } from './views/chat.js';
 import { mountBusiness } from './views/business.js';
@@ -26,7 +27,7 @@ import { errorState } from './views/common.js';
 const root = document.getElementById('root');
 let main, current = null, currentKey = null;
 
-const MOUNTS = { overview: mountOverview, transactions: mountTransactions, recurring: mountRecurring, annual: mountAnnual, settings: mountSettings, chat: mountChat, business: mountBusiness, dashboards: mountDashboards };
+const MOUNTS = { overview: mountOverview, transactions: mountTransactions, recurring: mountRecurring, annual: mountAnnual, securities: mountSecurities, settings: mountSettings, chat: mountChat, business: mountBusiness, dashboards: mountDashboards };
 
 function viewKey(section) { return section === 'overview' && isFirstRun() ? 'onboarding' : section; }
 
@@ -97,7 +98,7 @@ document.addEventListener('keydown', (e) => {
   if (mod && !e.shiftKey && isKey(e, 'k')) { e.preventDefault(); if (!paletteOpen()) openPalette(actions); return; }
   if (hasOpenLayer() || paletteOpen()) return;   // dialogs and menus own the keyboard
 
-  if (mod && !e.shiftKey && (/^Digit[1-8]$/.test(e.code) || (!e.code && /^[1-8]$/.test(e.key)))) {
+  if (mod && !e.shiftKey && (/^Digit[1-9]$/.test(e.code) || (!e.code && /^[1-9]$/.test(e.key)))) {
     e.preventDefault();
     const digit = e.code ? e.code.slice(5) : e.key;
     const sec = SECTIONS.find((x) => x.key === digit);

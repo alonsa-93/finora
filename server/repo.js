@@ -189,6 +189,10 @@ function where(f) {
     cond.push(`t.id IN (${f.ids.map(() => '?').join(',')})`);
     params.push(...f.ids);
   }
+  if (f.cycleIds) {   // one JSON parameter: a month of rows has no upper bound worth a variable each
+    cond.push('t.id IN (SELECT value FROM json_each(?))');
+    params.push(JSON.stringify(f.cycleIds));
+  }
   if (f.kind === 'spending') cond.push(SPENDING_SQL);
   if (f.kind === 'income') cond.push(INCOME_SQL);
   return { sql: cond.length ? `WHERE ${cond.join(' AND ')}` : '', params };

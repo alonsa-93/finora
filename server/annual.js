@@ -58,7 +58,7 @@ export function computeAnnual(ds, end) {
   const start = months[0];
   const covered = (m) => Boolean(ds.firstFullMonth) && m >= ds.firstFullMonth && m <= lastComplete;
   const cache = new Map();
-  const mt = (m) => { if (!cache.has(m)) cache.set(m, monthTotals(ds, m)); return cache.get(m); };
+  const mt = (m) => { if (!cache.has(m)) cache.set(m, monthTotals(ds, m, { calendar: true })); return cache.get(m); };
 
   const point = (m) => {
     if (!covered(m)) return { month: m, covered: false, income: null, expenses: null, net: null, savingsRate: null, byCat: null };

@@ -44,9 +44,11 @@ onMessage(async (msg) => {
   if (!credentials || typeof credentials !== 'object') {
     result = { success: false, errorType: 'GENERIC', errorMessage: 'bad job', loggedIn: false };
   } else {
-    const { companyId, startDate, executablePath, timeoutMs, interactive, profileDir, lite } = msg.job || {};
+    const { companyId, startDate, executablePath, timeoutMs, interactive, profileDir, lite, securities, today } = msg.job || {};
     result = await runScrape({
       companyId, startDate, executablePath, timeoutMs, credentials,
+      securities: securities && typeof securities === 'object' ? securities : null,
+      today: typeof today === 'string' ? today : undefined,
       interactive: interactive === true,
       lite: lite === true,
       profileDir: safeProfileDir(profileDir),

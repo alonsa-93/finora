@@ -8,6 +8,7 @@ export const SECTIONS = [
   { id: 'transactions', label: 'תנועות', icon: 'list', key: '2' },
   { id: 'recurring', label: 'חיובים קבועים', icon: 'repeat', key: '3' },
   { id: 'annual', label: 'סיכום שנתי', icon: 'year', key: '5' },
+  { id: 'securities', label: 'ניירות ערך', icon: 'chart', key: '9' },
   { id: 'chat', label: 'שאלות', icon: 'chat', key: '6' },
   { id: 'business', label: 'העסק', icon: 'briefcase', key: '7', business: true },
   { id: 'dashboards', label: 'דשבורדים', icon: 'grid', key: '8' },

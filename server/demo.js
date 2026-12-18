@@ -13,8 +13,9 @@ import { tx, getSetting, setSetting } from './db.js';
 import { upsertAccount, ingestTransactions } from './store.js';
 import { monthOf, addMonths, daysInMonth, addDays, todayISO } from './dates.js';
 import { toAgorot } from './money.js';
+import { storeHoldings } from './securities.js';
 
-const DEMO_VERSION = 5;
+const DEMO_VERSION = 6;
 const DEMO_MONTHS_BACK = 24;
 
 function mulberry32(seed) {
@@ -50,8 +51,11 @@ export function generateDemoData(today) {
   const bank = [];
   const max = [];
   const isra = [];
-  const maxCharge = (date) => d(addMonths(monthOf(date), 1), 10);
-  const israCharge = (date) => d(addMonths(monthOf(date), 1), 2);
+  // A card bills on its charge day everything bought since the previous one: Max on the 10th
+  // (purchases of the 10th to the 9th), Isracard on the 2nd.
+  const chargeOn = (day) => (date) => d(Number(date.slice(8, 10)) >= day ? addMonths(monthOf(date), 1) : monthOf(date), day);
+  const maxCharge = chargeOn(10);
+  const israCharge = chargeOn(2);
 
   const card = (list, chargeFn, date, description, ils, extra = {}) => {
     if (!inPast(date)) return;
@@ -176,7 +180,7 @@ export function generateDemoData(today) {
   bankRow(d(addMonths(curMonth, -2), 17), 'העברה ב-BIT לדנה כהן', -150);
   bankRow(d(addMonths(curMonth, -1), 23), 'BIT - העברה מיוסי לוי', 200);
   // Pending rows (last two days), charged on the next Max bill
-  const nextMaxBill = d(addMonths(curMonth, 1), 10);
+  const nextMaxBill = maxCharge(today);
   card(max, maxCharge, addDays(today, -1) < `${curMonth}-01` ? today : addDays(today, -1), 'שופרסל דיל', -312.4, { status: 'pending', processedDate: nextMaxBill });
   card(max, maxCharge, today, 'WOLT', -96.5, { status: 'pending', processedDate: nextMaxBill });
   card(max, maxCharge, today, 'פז אפליקציה', -265, { status: 'pending', processedDate: nextMaxBill });
@@ -236,6 +240,43 @@ export function generateDemoBusiness(today) {
   return { biz, priv };
 }
 
+/**
+ * Securities at the bank of the demo: a standing monthly purchase of an index fund, three one-off
+ * purchases, a partial sale at a loss, dividends and custody fees on the current account, and the
+ * four papers held today (one of them under water). Its own numbers: no PRNG, nothing else moves.
+ */
+export function generateDemoSecurities(today) {
+  const curMonth = monthOf(today);
+  const d = (month, day) => `${month}-${String(Math.min(Math.max(1, day), daysInMonth(month))).padStart(2, '0')}`;
+  let ident = 95000000;
+  const rows = [];
+  const row = (date, description, ils) => {
+    if (date > today) return;
+    rows.push({ identifier: String((ident += 7)), date, processedDate: date, description, memo: null,
+      amount: toAgorot(ils), originalAmount: toAgorot(ils), originalCurrency: 'ILS', instNumber: null, instTotal: null,
+      status: 'completed', providerCategory: null });
+  };
+  let fund = 0;
+  for (let i = 19; i >= 0; i -= 1) { row(d(addMonths(curMonth, -i), 12), 'קניית ני"ע - קרן מחקה S&P 500', -1500); if (d(addMonths(curMonth, -i), 12) <= today) fund += 1500; }
+  row(d(addMonths(curMonth, -16), 4), 'קניית ני"ע - טבע', -9000);
+  row(d(addMonths(curMonth, -14), 21), 'קניית ני"ע - אג"ח ממשלתי שקלי 0330', -12000);
+  row(d(addMonths(curMonth, -9), 9), 'קניית ני"ע - לאומי', -8000);
+  row(d(addMonths(curMonth, -5), 18), 'מכירת ני"ע - טבע', 6400);
+  for (const back of [13, 10, 7, 4, 1]) row(d(addMonths(curMonth, -back), 20), 'דיבידנד ני"ע - לאומי', back > 9 ? 0 : 196);
+  for (const back of [15, 12, 9, 6, 3, 0]) row(d(addMonths(curMonth, -back), 2), 'דמי משמרת ני"ע', -38);
+  const holdings = [
+    { id: '5124573', name: 'קרן מחקה S&P 500', quantity: 1486, price: 2413.9, value: Math.round(fund * 1.1957), cost: fund },
+    { id: '1160985', name: 'אג"ח ממשלתי שקלי 0330', quantity: 11800, price: 105.17, value: 12410, cost: 12000 },
+    { id: '604611', name: 'לאומי', quantity: 182, price: 5475, value: 9965, cost: 8000 },
+    { id: '629014', name: 'טבע', quantity: 41, price: 6439, value: 2640, cost: 3100 },
+  ];
+  // the portfolio's value at the end of each of the last 12 months, on its way to today's
+  const total = holdings.reduce((s, h) => s + h.value, 0);
+  const curve = [0.62, 0.66, 0.71, 0.70, 0.76, 0.81, 0.79, 0.86, 0.90, 0.93, 0.97, 0.985];
+  const snapshots = curve.map((k, i) => ({ date: d(addMonths(curMonth, i - 12), 28), value: Math.round(total * k) }));
+  return { rows: rows.filter((r) => r.amount !== 0), holdings, snapshots };
+}
+
 const DEMO_CONNECTIONS = [
   { company: 'hapoalim', nickname: 'חשבון העו״ש (הדגמה)', account: '12-532-5521', type: 'bank', key: 'bank' },
   { company: 'max', nickname: 'מקס (הדגמה)', account: '1234', type: 'card', key: 'max' },
@@ -247,23 +288,31 @@ const DEMO_CONNECTIONS = [
 export function buildDemoDb(db, today = todayISO()) {
   const data = generateDemoData(today);
   const business = generateDemoBusiness(today);
-  data.bank = [...data.bank, ...business.priv];
+  const sec = generateDemoSecurities(today);
+  data.bank = [...data.bank, ...business.priv, ...sec.rows];
   data.biz = business.biz;
   const syncedAt = new Date(`${today}T05:00:00Z`).toISOString();
   tx(db, () => {
+    db.exec('DELETE FROM sec_holdings; DELETE FROM sec_snapshots;');
     db.exec('DELETE FROM transactions; DELETE FROM accounts; DELETE FROM connections; DELETE FROM rules; DELETE FROM scope_rules;');
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('transactions','accounts','connections')");
   });
   const accountIds = {};
+  const connIds = {};
   for (const c of DEMO_CONNECTIONS) {
     const r = db.prepare(`INSERT INTO connections (company_id, nickname, cred_blob, created_at, last_sync_at, last_success_at, last_status)
       VALUES (?, ?, NULL, ?, ?, ?, 'ok')`).run(c.company, c.nickname, `${addDays(today, -400)}T08:00:00.000Z`, syncedAt, syncedAt);
+    connIds[c.key] = Number(r.lastInsertRowid);
     accountIds[c.key] = upsertAccount(db, {
       connectionId: Number(r.lastInsertRowid), companyId: c.company, type: c.type, accountNumber: c.account,
       balance: null, now: syncedAt,
     });
     ingestTransactions(db, { accountId: accountIds[c.key], accountType: c.type, txns: data[c.key], windowStart: '2000-01-01', now: syncedAt });
   }
+  // The portfolio at the bank: today's papers, and a year of month-end values behind them.
+  const snap = db.prepare('INSERT INTO sec_snapshots (connection_id, date, value, cost) VALUES (?, ?, ?, NULL)');
+  for (const s of sec.snapshots) if (s.date < today) snap.run(connIds.bank, s.date, toAgorot(s.value));
+  storeHoldings(db, connIds.bank, sec.holdings, { now: syncedAt, today });
   // Bank balance: deliberately below the upcoming card bills so the low-balance state is visible.
   const upcoming = [...data.max, ...data.isra]
     .filter((r) => r.status === 'pending' || r.processedDate > today)

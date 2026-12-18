@@ -46,6 +46,9 @@ export const CATEGORIES = [
   { id: 'other', name: 'אחר', color: '#868e96', kind: 'expense', group: 'misc' },
   { id: 'salary', name: 'משכורת והכנסות', color: '#2b8a3e', kind: 'income', group: 'income' },
   { id: 'transfers', name: 'העברות', color: '#4c6ef5', kind: 'neutral', group: 'neutral' },
+  // Buying and selling securities at the bank moves money between the account and the portfolio:
+  // neither spending nor income. The securities tab follows these rows (securities.js).
+  { id: 'investments', name: 'ניירות ערך', color: '#0c8599', kind: 'neutral', group: 'neutral' },
   { id: 'card-payment', name: 'חיוב כרטיס אשראי', color: '#748ffc', kind: 'neutral', group: 'neutral' },
 ];
 export const GROUP_BY_ID = new Map(GROUPS.map((g) => [g.id, g]));
@@ -188,6 +191,18 @@ const KEYWORD_RULES = [
   ['shopping', [/זארה|zara/i, /h\s*&\s*m|\bhm\b/i, /קסטרו|castro/i, /פוקס|fox\b/i, /גולף|golf\b/i, /רנואר|renuar/i, /תמנון|טרמינל\s*x|terminal\s*x/i, /נייקי|nike|אדידס|adidas/i, /אמזון|amazon/i, /עלי\s*אקספרס|aliexpress/i, /shein|שיין/i, /temu|טמו/i, /ebay|איביי/i, /איקאה|ikea/i, /ace\b|אייס/i, /הום\s*סנטר|home\s*center/i, /ksp/i, /באג|bug\b/i, /ivory|אייבורי/i, /מחסני\s*חשמל/, /שקם\s*אלקטריק/, /ביתילי|beitili/i, /המשביר|hamashbir/i, /מקס\s*סטוק|max\s*stock/i, /ניו\s*פארם/, /next\b/i, /אופנה|fashion/i, /נעליים|shoes/i, /פנדורה|pandora/i, /apple\s*store|istore|אייסטור/i, /etsy/i]],
 ];
 
+// A bank row about securities: it names them outright (ני"ע, ניירות ערך, a fund, a custody fee).
+// A bare "דיבידנד" or "קרן" is not enough: those are also pay from one's own company and a pension fund.
+const SECURITIES_RE = [
+  /ני["״”“'׳`]{1,2}ע/, /נייר(?:ות)?\s*ערך/, /קרן\s*נאמנות|קרנות\s*נאמנות/, /תעוד(?:ת|ות)\s*סל|קרן\s*סל|קרנות\s*סל/,
+  /דמי\s*משמרת/, /שוק\s*ההון/,
+  /(?:קני(?:י)?ה|קני(?:י)?ת|מכירה|מכירת|פדיון|רכישת?)\s+(?:מניו?ת|אג["״”']?ח|אגרו?ת\s*חוב|מק["״”']?מ)/,
+];
+export function isSecuritiesText(text) {
+  const s = String(text || '');
+  return SECURITIES_RE.some((re) => re.test(s));
+}
+
 function keywordCategory(desc) {
   const s = String(desc || '');
   for (const [cat, patterns] of KEYWORD_RULES) {
@@ -213,10 +228,12 @@ export function categorize(t, ctx) {
   }
   if (cardPay) return { category: 'card-payment', source: 'auto', isCardPayment: true };
 
+  const text = `${t.description || ''} ${t.memo || ''}`;
+  if (isBank && isSecuritiesText(text)) return { category: 'investments', source: 'auto', isCardPayment: false };
+
   const known = merchantCategory(t.description);
   if (known) return { category: known, source: 'auto', isCardPayment: false };
 
-  const text = `${t.description || ''} ${t.memo || ''}`;
   const kw = keywordCategory(t.description) ?? keywordCategory(text);
 
   // Income/transfer keywords outrank the card provider's generic category.

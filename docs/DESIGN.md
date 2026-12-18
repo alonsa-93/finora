@@ -71,7 +71,7 @@ the real percentage (e.g. 102%). It has an `aria-label` sentence; the figure is 
 
 ## Layout
 - **Icon rail** (68px, floating, dark glass, 24px radius) on the right edge, in this order:
-  סקירה (Ctrl+1), תנועות (Ctrl+2), חיובים קבועים (Ctrl+3), סיכום שנתי (Ctrl+5), שאלות (Ctrl+6),
+  סקירה (Ctrl+1), תנועות (Ctrl+2), חיובים קבועים (Ctrl+3), סיכום שנתי (Ctrl+5), ניירות ערך (Ctrl+9), שאלות (Ctrl+6),
   העסק (Ctrl+7, only while business mode is on), דשבורדים (Ctrl+8), and last חשבונות והגדרות
   (Ctrl+4). The keyboard handler looks sections up by `key`, not by position (`router.js`
   `SECTIONS`). The current section is a coral pill with a glow. Labels are tooltips (350ms on
@@ -94,13 +94,19 @@ the real percentage (e.g. 102%). It has an `aria-label` sentence; the figure is 
   glass; modal ones get a blurred scrim; toasts and tooltips are solid (espresso in light, cream in dark).
 
 ## סקירה: the overview
-The screen answers "how is this month, and what do I need to do?" (`views/overview.js`,
+The screen answers "where do I stand right now, and what do I need to do?" (`views/overview.js`,
 `views/position.js`; `css/overview.css`, `css/position.css`). Every fact appears once, top to bottom:
-1. **The month in one card** (the coral hero, from `GET /api/summary`): "יצא עד היום", ONE verdict in
-   shekels against the same days of a normal month ("כרגיל לשלב הזה של החודש" / "X ₪ יותר מהרגיל…"),
-   one forecast sentence ("עד סוף החודש צפויים לצאת בערך…"), and three chips: נכנס עד היום, ההפרש עד
-   היום (only a month that ended says "נשאר"), and the normal month itself. A footnote names the three
-   months the normal month is the average of.
+1. **Now, in tiles** (the running month only). Three side by side: **בחשבון הבנק עכשיו** (the coral
+   hero: the balance, each account, and what is left after the card charges that piled up),
+   **נצבר בכרטיסי האשראי** (since each card's last charge: per card "מ-10 בדצמ׳ · יירד ב-10 בינו׳",
+   and the usual monthly bill) and **נכנס לחשבון מאז 1 בחודש** (the total, what usually comes in by
+   this day, the biggest items). Under them **הכנסה חודשית ממוצעת** (the average of the full months
+   before, with those months as bars and the average as a dashed line) beside **תיק ניירות הערך
+   עכשיו** (value, total profit and %, a link to the tab). "How much went out so far" is not on the
+   screen: the user found it says nothing. A card month runs from its charge day, a bank month from
+   the 1st (`summary.cycle`). A month that ended, or a period, keeps the one coral card instead: what
+   went out, ONE verdict in shekels against a normal month, three chips (נכנס, נשאר, the normal
+   month) and a note saying how each card's month was counted.
 2. **בבנק, ומה יירד ממנו** (glass, beside it, from `GET /api/position` → `ledger`): the balance today,
    every charge already known to leave the bank until one date (card bills "נכון להיום", fixed charges
    and instalments paid from the bank; with more than four fixed charges the three biggest stay in view
@@ -118,16 +124,25 @@ The screen answers "how is this month, and what do I need to do?" (`views/overvi
    is inside it; the top six, "כל השאר" and a total that equals the hero, in whole shekels that add up;
    a category with a bill that comes every second month shows its gap in a neutral colour with the
    reason: which bill, and whether it came this time) beside **איפה הוצאת הכי הרבה**.
-5. **לאורך זמן** (closed by default, remembered in pref `ovDeep`): the bank balance day by day and the
-   card bills per charge month (each with its own period chips), 12 months of income vs expenses, and
-   the month's cumulative pace.
 
 "A normal month" has one meaning on this screen: the average of the three full months before
 (`summary.normal`). The header holds the screen's only period control. A month that ended shows 1, 3
 (that month's checks, from `GET /api/checks`) and 4; a longer period shows 1 and 4 against the period
-before. While a new period loads, the trends keep their content, dimmed, at its height.
-A 5-second test should answer "is this month normal, will the bank cover what is coming, and is
-anything wrong?".
+before.
+A 5-second test should answer "how much is in the bank, how much is waiting on the cards, how much
+came in, and is anything wrong?".
+
+## ניירות ערך
+The portfolio at the bank (`views/securities.js`, styles in `css/views.css`), top to bottom: four
+figures (**התיק שווה עכשיו** on coral with the value over time, **הפקדתי עד כה**, **משכתי עד כה**,
+**התשואה של הכסף**: %, profit in shekels, and the yearly rate), **הניירות בתיק** (per paper:
+quantity, value, cost, profit, return, share of the portfolio; totals), **הכסף לפי שנה** with the
+one field only the user knows (what was put in before the bank history starts), **התנועות
+האחרונות** with a link to the transactions filtered by the category, and **החיבור לתיק בבנק**: the
+one-time learning of the bank's portfolio screen (states: not learned / learning now, with the three
+steps / "זה התיק שלך?" with the list found and yes-no / read on every sync / last read failed). The
+panel moves to the top only while it needs the user (learning, or a list waiting for a yes). Gains
+are green with a plus sign, losses coral with a minus: never colour alone.
 
 ## תנועות and the floating layers
 The shared page grid (see "One system") holds the page header, the filter bar and the sheet; the
@@ -399,7 +414,7 @@ order.
 
 ## Keyboard
 - **Sections:** Ctrl+1 סקירה, Ctrl+2 תנועות, Ctrl+3 חיובים קבועים, Ctrl+4 חשבונות והגדרות, Ctrl+5 סיכום
-  שנתי, Ctrl+6 שאלות, Ctrl+7 העסק (business mode only), Ctrl+8 דשבורדים.
+  שנתי, Ctrl+6 שאלות, Ctrl+7 העסק (business mode only), Ctrl+8 דשבורדים, Ctrl+9 ניירות ערך.
 - **Global:** Ctrl+K command palette, Ctrl+B rail / labelled sidebar, Ctrl+Shift+S sync now, F5, `?` the
   shortcut list, `/` search, PageUp / PageDown the period. Dialogs and menus own the keyboard while open.
 - **Transactions:** `C` category picker, `M` and Ctrl+C from the inspector's action list, Shift+F10 or the

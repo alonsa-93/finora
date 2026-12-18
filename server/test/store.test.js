@@ -144,7 +144,7 @@ test('upgrade: old automatic categories are re-run, the user\'s own choices stay
   const cat = (id) => db.prepare('SELECT category, category_source FROM transactions WHERE id = ?').get(id);
   assert.deepEqual({ ...cat(auto) }, { category: 'ai', category_source: 'auto' });
   assert.deepEqual({ ...cat(mine) }, { category: 'leisure', category_source: 'user' });
-  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get().value, '3');
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'categories_version'").get().value, '4');
 });
 
 test('upgrade: a Max connection paused by the old login page is resumed once; details and other pauses stay', async () => {
