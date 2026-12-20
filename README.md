@@ -30,10 +30,13 @@ Your banks and credit cards in one dashboard. Local-only, encrypted, read-only.
 - 🏦 **18 בנקים וחברות אשראי** בישראל, דרך `israeli-bank-scrapers`
 - 📊 **דשבורד** שעונה על שלוש שאלות: האם החודש רגיל, כמה יישאר בבנק אחרי כל מה שכבר ידוע שיירד, ומה כדאי לבדוק (עם "מה לעשות")
 - 📅 **סיכום שנתי** כסיפור אחד: כמה נשאר, מה השתנה לעומת השנה הקודמת, לאן הלך הכסף, ומה כבר מחויב קדימה
+- 📈 **ניירות ערך**: כמה הופקד, כמה נמשך, שווי התיק והתשואה על הכסף. התיק נקרא ממסך התיק שבאתר הבנק, אחרי צעד חד-פעמי
 - 🔁 **חיובים קבועים ושינויי מחירים**: מה התייקר ומה הוזל לאורך השנה
 - 💬 **שאלות בעברית** על הכסף שלך, בלי מודל ובלי רשת. כל תשובה מקושרת לתנועות שמאחוריה
 - 💼 **מצב עסק ופרטי**, עם מע"מ וחיבור ל-Google Sheets
 - 🔒 **אבטחה**: הצפנת AES-256-GCM, מפתח שמוגן ב-Windows DPAPI, ונשמרות רק 4 הספרות האחרונות של מספרי חשבון
+
+**מה חדש:** הגרסה האחרונה היא 1.1.9. מה השתנה בכל גרסה כתוב ב-[CHANGELOG.md](CHANGELOG.md#עברית).
 
 </div>
 
@@ -46,10 +49,13 @@ Your banks and credit cards in one dashboard. Local-only, encrypted, read-only.
 | 🏦 **18 Israeli banks and card companies** | via `israeli-bank-scrapers` |
 | 📊 **Dashboard** | bank balance now, upcoming card charges, trends, red flags with a next step |
 | 📅 **Annual review** | what was left, where the money went, what is already committed |
+| 📈 **Securities** | deposited, withdrawn, portfolio value and return; the portfolio is read from the bank's own portfolio screen after a one-time step |
 | 🔁 **Recurring charges and prices** | what got more expensive, what got cheaper |
 | 💬 **Questions in Hebrew** | answered locally, no model, no network, linked to the exact rows |
 | 💼 **Business and private modes** | VAT and a Google Sheets source |
 | 🔒 **Security** | AES-256-GCM, a DPAPI-wrapped key, only the last 4 digits of account numbers |
+
+**What's new:** the latest version is 1.1.9. What changed in each version is in [CHANGELOG.md](CHANGELOG.md#english).
 
 ## 📸 Screenshots
 <sub>All screenshots use the built-in demo data.</sub>
