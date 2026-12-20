@@ -35,7 +35,7 @@ const PROGRESS_HE = {
   CHANGE_PASSWORD: 'נדרשת החלפת סיסמה',
   END_SCRAPING: 'שומר נתונים…',
   TERMINATING: 'מסיים…',
-  SECURITIES_LEARN: 'החלון של הבנק פתוח: היכנס בו למסך תיק ניירות הערך. Finora מזהה את הרשימה וסוגרת את החלון לבד (עד 5 דקות).',
+  SECURITIES_LEARN: 'החלון של הבנק פתוח: היכנס בו למסך תיק ניירות הערך, וכשהתיק מופיע סגור את החלון (עד 5 דקות).',
 };
 
 let state = { running: false, startedAt: null, finishedAt: null, items: [] };

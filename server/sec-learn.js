@@ -19,7 +19,6 @@ const MAX_ROWS = 500;
 const MAX_CAPTURES = 250;
 const MAX_BODY = 2_000_000;
 export const LEARN_WAIT_MS = 5 * 60 * 1000;
-const SETTLE_MS = 3500;
 
 // ---------------------------------------------------------------------------------------------
 // Finding the holdings inside an answer
@@ -371,21 +370,20 @@ function listen(page, captures, onCapture) {
   return () => { ctx.off('targetcreated', onTarget); };
 }
 
-/** Learn: wait (up to `waitMs`) until one of the answers is the portfolio, then a moment more. */
+/**
+ * Learn: keep every answer the site sends while the user moves around it, until they close the bank
+ * window (or `waitMs` passes). It used to end a few seconds after the first list that looked like
+ * holdings: a bank's home page can show one, and the window closed before the user could reach the
+ * portfolio screen.
+ */
 async function learn(page, { today, waitMs, signal }) {
   const captures = [];
   const candidates = [];
-  let found = null;
-  let settle = null;
   let done;
   const finished = new Promise((r) => { done = r; });
   const check = () => {
     const fresh = candidatesIn(captures[captures.length - 1], today);   // each answer is looked at once
-    if (!fresh.length) return;
-    candidates.push(...fresh);
-    found = pickPortfolio(candidates);
-    clearTimeout(settle);
-    settle = setTimeout(done, SETTLE_MS);   // more parts of the portfolio may still be on their way
+    if (fresh.length) candidates.push(...fresh);
   };
   const stop = listen(page, captures, check);
   const timer = setTimeout(done, waitMs);
@@ -394,7 +392,8 @@ async function learn(page, { today, waitMs, signal }) {
   page.browser().once('disconnected', onClose);
   signal?.addEventListener('abort', onClose, { once: true });
   await finished;
-  clearTimeout(timer); clearTimeout(settle); stop();
+  clearTimeout(timer); stop();
+  const found = pickPortfolio(candidates);
   if (found) return { mode: 'learn', found: true, recipes: found.recipes, holdings: found.holdings };
   return { mode: 'learn', found: false, answers: captures.length, outline: supportOutline(captures) };
 }

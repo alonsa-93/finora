@@ -245,7 +245,7 @@ export function learnStatus(db, { demo = false } = {}) {
   return {
     available: !demo,
     connections: conns.map((c) => ({
-      id: c.id, name: c.nickname || companyMeta(c.company_id).name, companyName: companyMeta(c.company_id).name,
+      id: c.id, companyId: c.company_id, name: c.nickname || companyMeta(c.company_id).name, companyName: companyMeta(c.company_id).name,
       ready: recipesOf(db, c.id).length > 0, read: getSetting(db, readKey(c.id), null),
     })),
     preview: !demo && preview ? {

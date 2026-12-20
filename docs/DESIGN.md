@@ -139,8 +139,9 @@ figures (**התיק שווה עכשיו** on coral with the value over time, **�
 quantity, value, cost, profit, return, share of the portfolio; totals), **הכסף לפי שנה** with the
 one field only the user knows (what was put in before the bank history starts), **התנועות
 האחרונות** with a link to the transactions filtered by the category, and **החיבור לתיק בבנק**: the
-one-time learning of the bank's portfolio screen (states: not learned / learning now, with the three
-steps / "זה התיק שלך?" with the list found and yes-no / read on every sync / last read failed). The
+one-time learning of the bank's portfolio screen (states: not learned, with where the portfolio is on
+the bank's site when known (Hapoalim: the left menu, at the bottom, "שוק ההון") / learning now, with the
+three steps, the last being "close the bank window" / "זה התיק שלך?" with the list found and yes-no / read on every sync / last read failed). The
 panel is at the top while it needs the user: learning, a list waiting for a yes, or a portfolio that
 was never connected ("נשאר צעד אחד: לחבר את התיק שבבנק": without it there is no value and no return
 to show, and the overview tile says so with a button "לחבר את התיק"). Gains

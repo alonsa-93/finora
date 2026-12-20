@@ -164,6 +164,9 @@ export function mountSecurities(container) {
   }
 
   /* ---------- 4. the bank's portfolio screen ---------- */
+  // Where the portfolio sits on a bank's site, for the steps (Hapoalim: as the user described it).
+  const WHERE = { hapoalim: 'בתפריט בצד שמאל, למטה: ״שוק ההון״' };
+
   function learnPanel(d, { top }) {
     const L = d.learn;
     if (!L || !L.available) return null;
@@ -178,12 +181,13 @@ export function mountSecurities(container) {
 
     if (running) {
       const item = (state.sync.items || [])[0];
+      const where = WHERE[L.connections.find((c) => c.id === item?.connectionId)?.companyId];
       return h('section', { class: 'panel sec-learn now', 'aria-live': 'polite' },
         h('h2', null, 'לומד את מסך התיק באתר הבנק'),
         h('ol', { class: 'sec-steps' },
           h('li', null, 'נפתח חלון של אתר הבנק, ו-Finora מתחברת בו כרגיל (אם הבנק שולח קוד ב-SMS, מקלידים אותו שם).'),
-          h('li', null, 'אחרי הכניסה, היכנס באתר למסך של תיק ניירות הערך (בדרך כלל ״שוק ההון״ ← ״התיק שלי״).'),
-          h('li', null, 'כשרשימת הניירות מופיעה על המסך, Finora מזהה אותה והחלון נסגר לבד. אין צורך ללחוץ על כלום.')),
+          h('li', null, 'אחרי הכניסה, היכנס באתר למסך של תיק ניירות הערך ', where ? `(${where}).` : '(בדרך כלל ״שוק ההון״ ← ״התיק שלי״).'),
+          h('li', null, 'כשרשימת הניירות מופיעה על המסך, סגור את החלון של הבנק. Finora תציג את מה שזיהתה, ושום דבר לא יישמר בלי אישור שלך.')),
         item?.message ? h('p', { class: 'sec-now' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), item.message) : null);
     }
 
@@ -226,7 +230,7 @@ export function mountSecurities(container) {
         try { data = await api.forgetSecurities(c.id); render(); } catch (e) { toast(e.message, { kind: 'error' }); }
       });
       const r = c.read;
-      const status = !c.ready ? 'עוד לא נלמד'
+      const status = !c.ready ? (WHERE[c.companyId] ? `עוד לא נלמד · התיק באתר: ${WHERE[c.companyId]}` : 'עוד לא נלמד')
         : r?.ok ? `נמשך אוטומטית בכל סנכרון · נקרא ${relativeTime(r.at) || ''}`
           : r ? 'הקריאה האחרונה נכשלה: ייתכן שהבנק שינה את המסך. כדאי ללמד מחדש.' : 'נלמד. ייקרא בסנכרון הבא.';
       return h('li', null, h('span', { class: 'sec-c-name' }, h('bdi', null, c.name), h('span', { class: ['sec-c-status', c.ready && r && !r.ok ? 'bad' : null] }, status)), learn, stop);
@@ -234,7 +238,7 @@ export function mountSecurities(container) {
     return h('section', { class: ['panel', 'sec-learn', setup ? 'now' : null], 'aria-labelledby': 'sec-l-h' },
       h('div', { class: 'panel-head' }, h('h2', { id: 'sec-l-h' }, setup ? 'נשאר צעד אחד: לחבר את התיק שבבנק' : 'החיבור לתיק בבנק')),
       setup ? h('p', { class: 'sec-lead' }, 'שווי התיק והתשואה יופיעו אחרי החיבור הזה. עושים אותו פעם אחת, ואז התיק מתעדכן לבד בכל סנכרון.') : null,
-      h('p', null, 'כדי למשוך את הניירות עצמם (שווי, כמות, תשואה לכל נייר), Finora צריכה ללמוד פעם אחת איפה התיק מופיע באתר הבנק. לוחצים ״ללמד עכשיו״, נכנסים בחלון שנפתח למסך התיק, וזהו: מאותו רגע התיק מתעדכן לבד בכל סנכרון.'),
+      h('p', null, 'כדי למשוך את הניירות עצמם (שווי, כמות, תשואה לכל נייר), Finora צריכה ללמוד פעם אחת איפה התיק מופיע באתר הבנק. לוחצים ״ללמד עכשיו״, נכנסים בחלון שנפתח למסך התיק, וכשהוא מופיע סוגרים את החלון. מאותו רגע התיק מתעדכן לבד בכל סנכרון.'),
       L.connections.length ? h('ul', { class: 'rows sec-conns' }, rows)
         : h('p', { class: 'empty-line' }, 'אין חשבון בנק מחובר. מחברים בנק ב״חשבונות והגדרות״, ואז אפשר ללמד את התיק.'),
       L.miss ? h('p', { class: 'sec-miss', role: 'status' }, icon('info'),

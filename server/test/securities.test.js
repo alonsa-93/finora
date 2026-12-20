@@ -312,6 +312,72 @@ test('learning: reading the portfolio never changes or fails the sync it rides o
   assert.equal(out5.value.error, 'NOT_JSON');
 });
 
+// A bank page as puppeteer shows it: answers arrive while the user moves around; the user closes it.
+function fakeBankPage() {
+  const on = {};
+  const emit = (ev, x) => (on[ev] || []).slice().forEach((f) => f(x));
+  const add = (ev, f) => { (on[ev] = on[ev] || []).push(f); };
+  const browser = { once: (ev, f) => add(`browser:${ev}`, f) };
+  const page = {
+    url: () => 'https://login.bank.co.il/ng-portals/rb/he/homepage',
+    on: add, once: add, browser: () => browser,
+    browserContext: () => ({ on: () => {}, off: () => {} }),
+    answer(json, url) {
+      emit('response', {
+        url: () => url,
+        headers: () => ({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify(json),
+        request: () => ({ resourceType: () => 'xhr', method: () => 'GET', postData: () => null, headers: () => ({}) }),
+      });
+    },
+    closeByUser: () => { emit('close'); emit('browser:disconnected'); },
+  };
+  return page;
+}
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+test('learning: the bank window stays open past a list on the home page, until the user closes it', async () => {
+  const page = fakeBankPage();
+  const scraper = { page, fetchData: async () => ({ success: true, accounts: [] }) };
+  const out = {};
+  learn.attachSecurities(scraper, { securities: { mode: 'learn' }, today: TODAY }, out);
+  let ended = false;
+  const run = scraper.fetchData().then((r) => { ended = true; return r; });
+  await tick();
+  // the home page shows two of the papers right after the login
+  const full = portfolioAnswer().json;
+  const papers = full.portfolio.securities;
+  const homeRows = papers.slice(0, 2);
+  page.answer({ widget: { securities: homeRows } }, 'https://login.bank.co.il/ServerServices/home/summary');
+  await tick(4000);   // longer than the old pause after a find
+  assert.equal(ended, false, 'still open: the user has not reached the portfolio yet');
+  // the user opens the portfolio screen, then closes the window
+  page.answer(full, 'https://login.bank.co.il/ServerServices/capital-market/portfolio?date=20261220');
+  await tick();
+  page.closeByUser();
+  const res = await run;
+  assert.equal(res.success, true, 'closing the window does not fail the sync');
+  assert.equal(out.value.found, true);
+  assert.equal(out.value.holdings.length, papers.length, 'the whole portfolio, and the home-page summary is not counted twice');
+  assert.equal(out.value.recipes.length, 1);
+  assert.match(out.value.recipes[0].url, /capital-market/);
+});
+
+test('learning: closing the window before any list was seen is a miss with an outline, and the sync still succeeds', async () => {
+  const page = fakeBankPage();
+  const scraper = { page, fetchData: async () => ({ success: true, accounts: [] }) };
+  const out = {};
+  learn.attachSecurities(scraper, { securities: { mode: 'learn' }, today: TODAY }, out);
+  const run = scraper.fetchData();
+  await tick();
+  page.answer(transactionsAnswer().json, 'https://login.bank.co.il/ServerServices/current-account/transactions');
+  await tick();
+  page.closeByUser();
+  assert.equal((await run).success, true);
+  assert.equal(out.value.found, false);
+  assert.equal(out.value.answers, 1);
+});
+
 test('learning: nothing is kept until the user confirms; a failed read leaves the last portfolio in place', () => {
   const conn = connection();
   const c = { id: conn, company_id: 'hapoalim' };

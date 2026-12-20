@@ -393,7 +393,7 @@ bank's portfolio screen (below).
   "moves": [{ "id": 812, "date": "2026-12-12", "description": "קניית ני\"ע - קרן מחקה S&P 500",
               "amount": -1500, "kind": "buy" }], "movesTotal": 33,
   "snapshots": [{ "date": "2026-11-30", "value": 59120.4 }],
-  "learn": { "available": true, "connections": [{ "id": 1, "name": "פועלים", "companyName": "בנק הפועלים",
+  "learn": { "available": true, "connections": [{ "id": 1, "companyId": "hapoalim", "name": "פועלים", "companyName": "בנק הפועלים",
              "ready": true, "read": { "at": "…", "ok": true, "count": 4 } }], "preview": null, "miss": null } }
 ```
 - `deposited` = money that left the bank for securities, `withdrawn` = money that came back (sales,
@@ -414,7 +414,9 @@ There is no public description of the banks' securities pages, so Finora learns 
   no other sync running. A visible sync like `interactive`; after the usual fetch the window stays
   open (up to 5 minutes) and the user opens the portfolio screen. Finora only listens to the JSON
   answers the site loads (same site, read only: it never clicks or types there) and looks for a list
-  where quantity × price = value on most rows. The window closes a few seconds after one is found.
+  where quantity × price = value on most rows. Learning ends when the user closes the bank window (or
+  after 5 minutes), never on the first list found: a home page can show one before the user reaches
+  the portfolio. Every list seen is weighed then, and a list inside a bigger one is dropped.
 - Nothing is kept until `POST /api/securities/learn/confirm { "connectionId": 1 }` (409
   `NOTHING_TO_CONFIRM` without a waiting list); `POST /api/securities/learn/discard` drops it. The
   confirmed recipe (address with the date as a placeholder, GET or POST, the path of the list and
