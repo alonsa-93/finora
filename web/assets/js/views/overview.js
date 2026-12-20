@@ -360,6 +360,13 @@ export function mountOverview(container, params) {
       return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
         h('p', { class: 'tile-s' }, 'לא הצלחנו לטעון את נתוני ניירות הערך.'), h('div', { class: 'tile-foot' }, open));
     }
+    if (!sec.hasHoldings && sec.learn?.available && sec.learn.connections.some((c) => !c.ready)) {
+      // never connected: say what is missing and where the one step is
+      return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
+        h('p', { class: 'tile-s' }, 'שווי התיק והתשואה יופיעו אחרי חיבור חד-פעמי לתיק שבבנק.',
+          sec.hasMoves ? ' ההפקדות והמשיכות כבר מחושבות מתנועות החשבון.' : ''),
+        h('div', { class: 'tile-foot' }, h('button', { class: 'btn small primary', type: 'button', onclick: () => go('securities') }, 'לחבר את התיק', icon('chevron'))));
+    }
     if (!sec.hasHoldings) {
       return h('section', { class: 'tile panel', 'aria-labelledby': 'ts-h' }, head,
         h('p', { class: 'tile-s' }, sec.hasMoves ? 'שווי התיק עוד לא נמשך מהבנק. ההפקדות והמשיכות כבר מחושבות מתנועות החשבון.' : 'עוד לא נמשכו נתוני ניירות ערך מהבנק.'),

@@ -141,7 +141,9 @@ one field only the user knows (what was put in before the bank history starts), 
 האחרונות** with a link to the transactions filtered by the category, and **החיבור לתיק בבנק**: the
 one-time learning of the bank's portfolio screen (states: not learned / learning now, with the three
 steps / "זה התיק שלך?" with the list found and yes-no / read on every sync / last read failed). The
-panel moves to the top only while it needs the user (learning, or a list waiting for a yes). Gains
+panel is at the top while it needs the user: learning, a list waiting for a yes, or a portfolio that
+was never connected ("נשאר צעד אחד: לחבר את התיק שבבנק": without it there is no value and no return
+to show, and the overview tile says so with a button "לחבר את התיק"). Gains
 are green with a plus sign, losses coral with a minus: never colour alone.
 
 ## תנועות and the floating layers

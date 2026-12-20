@@ -177,7 +177,10 @@ test('auth: with a token configured, /api needs the exact per-port mc_auth_<port
         assert.equal((await get(path, { headers: { Cookie: c, ...X } })).status, 401, `${path} ${c}`);
       }
       // The cookie alone (what another 127.0.0.1 listener could capture) is not enough.
-      for (const x of [undefined, '', '1', `${api.slice(0, -1)}A`, `${api}x`, api.slice(1), token]) {
+      // one character off: never 'A' when the token itself ends in 'A' (1 in 16), which made this
+      // variant the real token and the test fail now and then
+      const offByOne = `${api.slice(0, -1)}${api.endsWith('A') ? 'E' : 'A'}`;
+      for (const x of [undefined, '', '1', offByOne, `${api}x`, api.slice(1), token]) {
         assert.equal((await get(path, { headers: { Cookie: `${N}=${token}`, 'X-Finora': x } })).status, 401, `${path} X-Finora=${x}`);
       }
       assert.equal((await get(path, { headers: { Cookie: `${N}=${token}`, ...X } })).status === 401, false, `${path} cookie + token`);

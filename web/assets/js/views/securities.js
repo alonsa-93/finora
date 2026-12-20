@@ -68,7 +68,7 @@ export function mountSecurities(container) {
     const value = d.hasHoldings
       ? cell('sec-main', 'התיק שווה עכשיו', money(d.value, { decimals: 0 }), d.asOf ? `נכון ל-${dateLong(d.asOf)}` : null,
         d.snapshots.length > 2 ? h('span', { class: 'sec-spark' }, sparkline({ values: d.snapshots.map((x) => x.value), kind: 'in', label: 'שווי התיק לאורך זמן', height: 44 })) : null)
-      : cell('sec-main none', 'התיק שווה עכשיו', '—', 'השווי יופיע אחרי שהתיק יימשך מהבנק (למטה).');
+      : cell('sec-main none', 'התיק שווה עכשיו', '—', 'השווי יופיע אחרי החיבור החד-פעמי לתיק שבבנק (בראש המסך).');
     const put = cell(null, 'הפקדתי עד כה', money(d.putIn, { decimals: 0 }), since,
       d.opening > 0 ? ['כולל ', money(d.opening, { decimals: 0 }), ' שהזנת מלפני תחילת הנתונים'] : null);
     const back = cell(null, 'משכתי עד כה', money(d.withdrawn, { decimals: 0 }), 'מכירות, פדיונות ודיבידנדים שחזרו לחשבון');
@@ -81,7 +81,7 @@ export function mountSecurities(container) {
       earned = cell(d.paper.profit >= 0 ? 'good' : 'bad', 'התשואה על הניירות שבתיק', signedPct(d.paper.returnPct),
         [d.paper.profit >= 0 ? 'רווח של ' : 'הפסד של ', money(Math.abs(d.paper.profit), { decimals: 0 }), ' מול מחיר הקנייה']);
     } else {
-      earned = cell(null, 'התשואה של הכסף', '—', d.hasHoldings ? 'צריך לדעת כמה הופקד כדי לחשב.' : 'תחושב כשיהיה שווי לתיק.');
+      earned = cell(null, 'התשואה של הכסף', '—', d.hasHoldings ? 'צריך לדעת כמה הופקד כדי לחשב.' : 'תחושב אחרי חיבור התיק, כשיהיה לו שווי.');
     }
     return h('div', { class: 'sec-sum' }, value, put, back, earned);
   }
@@ -160,7 +160,7 @@ export function mountSecurities(container) {
       h('p', null, 'הכרטיסייה מתמלאת משני מקורות:'),
       h('ul', { class: 'sec-list' },
         h('li', null, h('strong', null, 'הכסף: '), 'קניות, מכירות ודיבידנדים של ניירות ערך בחשבון הבנק מזוהים לבד בסנכרון. אפשר גם לסווג תנועה ידנית לקטגוריה ״ניירות ערך״ במסך התנועות.'),
-        h('li', null, h('strong', null, 'הניירות: '), d.learn?.available ? 'נמשכים ממסך התיק באתר הבנק, אחרי לימוד חד-פעמי (למטה).' : 'נמשכים ממסך התיק באתר הבנק.')));
+        h('li', null, h('strong', null, 'הניירות: '), d.learn?.available ? 'נמשכים ממסך התיק באתר הבנק, אחרי חיבור חד-פעמי (בכרטיס ״לחבר את התיק שבבנק״).' : 'נמשכים ממסך התיק באתר הבנק.')));
   }
 
   /* ---------- 4. the bank's portfolio screen ---------- */
@@ -168,8 +168,11 @@ export function mountSecurities(container) {
     const L = d.learn;
     if (!L || !L.available) return null;
     const running = Boolean(state.sync?.running && state.sync?.learn);
-    // On top only while something needs the user now; otherwise the panel sits at the bottom.
-    const urgent = running || Boolean(L.preview);
+    // On top while something needs the user: a run, a list waiting for a yes, or a portfolio that
+    // was never connected (without it the screen has no value and no return to show). Otherwise the
+    // panel sits at the bottom.
+    const setup = !d.hasHoldings && L.connections.some((c) => !c.ready);
+    const urgent = running || Boolean(L.preview) || setup;
     if (top !== urgent) return null;
     const nameOf = (id) => L.connections.find((c) => c.id === id)?.name || 'הבנק';
 
@@ -228,8 +231,9 @@ export function mountSecurities(container) {
           : r ? 'הקריאה האחרונה נכשלה: ייתכן שהבנק שינה את המסך. כדאי ללמד מחדש.' : 'נלמד. ייקרא בסנכרון הבא.';
       return h('li', null, h('span', { class: 'sec-c-name' }, h('bdi', null, c.name), h('span', { class: ['sec-c-status', c.ready && r && !r.ok ? 'bad' : null] }, status)), learn, stop);
     });
-    return h('section', { class: 'panel sec-learn', 'aria-labelledby': 'sec-l-h' },
-      h('div', { class: 'panel-head' }, h('h2', { id: 'sec-l-h' }, 'החיבור לתיק בבנק')),
+    return h('section', { class: ['panel', 'sec-learn', setup ? 'now' : null], 'aria-labelledby': 'sec-l-h' },
+      h('div', { class: 'panel-head' }, h('h2', { id: 'sec-l-h' }, setup ? 'נשאר צעד אחד: לחבר את התיק שבבנק' : 'החיבור לתיק בבנק')),
+      setup ? h('p', { class: 'sec-lead' }, 'שווי התיק והתשואה יופיעו אחרי החיבור הזה. עושים אותו פעם אחת, ואז התיק מתעדכן לבד בכל סנכרון.') : null,
       h('p', null, 'כדי למשוך את הניירות עצמם (שווי, כמות, תשואה לכל נייר), Finora צריכה ללמוד פעם אחת איפה התיק מופיע באתר הבנק. לוחצים ״ללמד עכשיו״, נכנסים בחלון שנפתח למסך התיק, וזהו: מאותו רגע התיק מתעדכן לבד בכל סנכרון.'),
       L.connections.length ? h('ul', { class: 'rows sec-conns' }, rows)
         : h('p', { class: 'empty-line' }, 'אין חשבון בנק מחובר. מחברים בנק ב״חשבונות והגדרות״, ואז אפשר ללמד את התיק.'),
