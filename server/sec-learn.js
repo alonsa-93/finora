@@ -3,10 +3,12 @@
 // The scraper library reads accounts and transactions only. The portfolio lives on another screen of
 // the same site, and its data service is not documented anywhere, so Finora learns it once, from the
 // user's own session:
-//   learn - a visible sync. After the usual login and fetch the window stays open, the user opens
-//           the portfolio screen, and Finora listens to the data the site loads (read-only: nothing
-//           is clicked, typed or sent by Finora). When one of the answers holds a list that looks
-//           like holdings, the window closes and the list is shown for the user to confirm.
+//   learn - a visible sync. After the usual login and fetch the window stays open and the user
+//           opens the portfolio screen. Finora reads the table on the screen (sec-screen.js: by
+//           its headers, the same words at every bank) and listens to the data the site loads
+//           (read-only: nothing is clicked, typed or sent by Finora). When the user closes the
+//           window, the papers seen on the screen are shown for the user to confirm, and the
+//           answer that carries those same papers becomes the recipe for the later reads.
 //   read  - every later sync asks the site for that same answer again, inside the logged-in page,
 //           and reads the list with the recipe that was confirmed.
 // A failure here never fails the sync: transactions and balances are stored as always.
@@ -14,11 +16,13 @@
 // The first half of this file is pure (no browser) and unit-tested: finding the list, the recipe,
 // reading with it, and the masked outline kept for support.
 import { scrub } from './errors.js';
+import { readScreenTables, screenHoldings, maskHeader } from './sec-screen.js';
 
 const MAX_ROWS = 500;
 const MAX_CAPTURES = 250;
 const MAX_BODY = 2_000_000;
 export const LEARN_WAIT_MS = 5 * 60 * 1000;
+const LOOK_EVERY_MS = 1500;
 
 // ---------------------------------------------------------------------------------------------
 // Finding the holdings inside an answer
@@ -190,7 +194,7 @@ export function readAsHoldings(rows) {
 
   const holdings = rowsToHoldings(rows, map);
   if (!holdings.length) return null;
-  return { map, score, holdings };
+  return { map, score, holdings, strong: Boolean(rel) };
 }
 
 /** Rows -> holdings with a confirmed map (values in shekels as the bank gives them). */
@@ -242,7 +246,9 @@ export function candidatesIn(c, today) {
   for (const a of arraysIn(c.json)) {
     if (a.path.some((k) => typeof k === 'number')) continue;   // a list inside one row of another list: not reachable by a fixed path
     const r = readAsHoldings(a.rows);
-    if (!r) continue;
+    // Without the screen to compare with, only the q x p = v relation tells a portfolio from a list
+    // that merely has a name and a "value" (a real case: the market indices of the bank's ticker).
+    if (!r || !r.strong) continue;
     const score = r.score + Math.min(1, a.rows.length / 10) + (/secur|portfolio|capital|invest|holding|paper/i.test(c.url) ? 1 : 0);
     if (score >= GOOD) out.push({ score, holdings: r.holdings, recipe: { ...templateOf(c, today), path: a.path, map: r.map } });
   }
@@ -272,6 +278,72 @@ export function pickPortfolio(candidates) {
 /** @param captures [{ url, method, body, xsrf, json }] */
 export function findHoldings(captures, today) {
   return pickPortfolio(captures.flatMap((c) => candidatesIn(c, today)));
+}
+
+/**
+ * The answer that carries the papers the user saw on the screen, and how to read it. The screen says
+ * which list it is and what every field means: the field that holds each paper's number is the id,
+ * the one that holds its quantity is the quantity, and so on. Field names are not needed for that,
+ * so it works the same at every bank.
+ * @param screen holdings from screenHoldings()
+ * @returns {{ recipe, holdings, matched }|null}
+ */
+export function anchorToAnswers(captures, screen, today) {
+  if (!Array.isArray(screen) || !screen.length) return null;
+  const same = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
+  const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= Math.max(0.02, Math.abs(b) * 0.01);   // a price may tick between the two
+  const flatName = (s) => String(s).replace(/[^A-Za-zא-ת0-9]/g, '').toLowerCase();
+  const nameLike = (v, name) => {
+    if (typeof v !== 'string') return false;
+    const a = flatName(v); const b = flatName(name);
+    return a.length >= 3 && b.length >= 3 && (a === b || a.startsWith(b) || b.startsWith(a));
+  };
+  let best = null;
+  captures.forEach((c, ci) => {
+    for (const a of arraysIn(c.json)) {
+      if (a.path.some((k) => typeof k === 'number' && k > 49)) continue;
+      const rows = a.rows.slice(0, MAX_ROWS);
+      const flat = rows.map((r) => [...fieldsOf(r)]);
+      // every paper of the screen and its row: by the paper's number, else by quantity and value together
+      const taken = new Set();
+      const pairs = [];
+      for (const h of screen) {
+        let i = h.id ? flat.findIndex((f, x) => !taken.has(x) && f.some(([, v]) => String(v ?? '').trim() === h.id)) : -1;
+        if (i < 0 && h.quantity !== null) i = flat.findIndex((f, x) => !taken.has(x) && f.some(([, v]) => same(toNum(v), h.quantity)) && f.some(([, v]) => near(toNum(v), h.value)));
+        if (i >= 0) { taken.add(i); pairs.push([h, flat[i]]); }
+      }
+      const need = Math.max(1, Math.ceil(screen.length * 0.8));
+      if (pairs.length < need) continue;
+      const ok = Math.max(1, Math.ceil(pairs.length * 0.8));
+      const field = (test, hint, not = null) => {
+        const votes = new Map();
+        for (const [h, f] of pairs) for (const [k, v] of f) if (test(h, v)) votes.set(k, (votes.get(k) || 0) + 1);
+        return [...votes].filter(([k, n]) => n >= ok && !(not && not.has(k)))
+          .sort((x, y) => y[1] - x[1] || (hint.test(y[0]) ? 1 : 0) - (hint.test(x[0]) ? 1 : 0) || x[0].length - y[0].length)[0]?.[0] || null;
+      };
+      const map = {};
+      const used = new Set();
+      const set = (k, key) => { if (key) { map[k] = key; used.add(key); } };
+      set('id', screen.some((h) => h.id) ? field((h, v) => Boolean(h.id) && String(v ?? '').trim() === h.id, NAME_HINTS.id) : null);
+      set('quantity', field((h, v) => h.quantity !== null && same(toNum(v), h.quantity), NAME_HINTS.quantity, used));
+      set('value', field((h, v) => near(toNum(v), h.value), NAME_HINTS.value, used));
+      set('price', field((h, v) => h.price !== null && near(toNum(v), h.price), NAME_HINTS.price, used));
+      set('name', field((h, v) => nameLike(v, h.name), NAME_HINTS.name, used));
+      if (!map.value || !map.name || (!map.id && !map.quantity)) continue;
+      if (map.quantity && map.price) {
+        const at100 = pairs.filter(([h]) => h.quantity !== null && h.price !== null && near((h.quantity * h.price) / 100, h.value)).length;
+        map.priceScale = at100 >= ok ? 100 : 1;
+      }
+      // what the screen did not show (the cost, the profit) is taken by the fields' names, if they are there
+      const guess = readAsHoldings(rows)?.map;
+      for (const k of ['cost', 'unitCost', 'profit', 'returnPct', 'currency']) if (guess?.[k] && !used.has(guess[k])) { map[k] = guess[k]; used.add(guess[k]); }
+      const holdings = rowsToHoldings(rows, map).filter((h) => !(h.value === 0 && !h.quantity));
+      if (holdings.length < pairs.length) continue;
+      const rank = pairs.length * 10 + (map.id ? 2 : 0) + (map.quantity ? 1 : 0) + (map.price ? 1 : 0) + ci / 1000;   // the freshest of equals
+      if (!best || rank > best.rank) best = { rank, matched: pairs.length, holdings, recipe: { ...templateOf(c, today), path: a.path, map } };
+    }
+  });
+  return best && { recipe: best.recipe, holdings: best.holdings, matched: best.matched };
 }
 
 /** Read an answer with a confirmed recipe. null = the answer no longer has that shape. */
@@ -304,7 +376,9 @@ export function fillTemplate(url, today, now = Date.now()) {
 /** A recipe as stored: only the known keys, sizes bounded, same site as the bank's page. */
 export function cleanRecipe(r) {
   if (!isObj(r) || typeof r.url !== 'string' || !/^https:\/\//.test(r.url) || r.url.length > 2000) return null;
-  if (!Array.isArray(r.path) || r.path.length > 8 || !r.path.every((k) => typeof k === 'string' && k.length < 80)) return null;
+  // a step is a field name, or a place in a short list ("accounts", 0, "holdings") when the screen named the list
+  if (!Array.isArray(r.path) || r.path.length > 8
+    || !r.path.every((k) => (typeof k === 'string' && k.length < 80) || (Number.isInteger(k) && k >= 0 && k < 50))) return null;
   if (!isObj(r.map) || typeof r.map.name !== 'string' || typeof r.map.value !== 'string') return null;
   const map = {};
   for (const k of ['name', 'id', 'quantity', 'price', 'value', 'cost', 'unitCost', 'profit', 'returnPct', 'currency']) {
@@ -329,7 +403,7 @@ export const maskUrl = (u) => String(u).replace(/\d/g, '9').replace(/([A-Za-z0-9
 
 /** What is written for support when the portfolio was not recognised (no values, no numbers, no names). */
 export function supportOutline(captures) {
-  return captures.slice(-60).map((c) => ({ url: maskUrl(c.url), method: c.method, shape: outline(c.json) }));
+  return captures.slice(-80).map((c) => ({ url: maskUrl(c.url), method: c.method, shape: outline(c.json) }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -344,14 +418,18 @@ const sameSite = (url, base) => {
 };
 
 /** Listen to the JSON answers the site loads, on this page and on any tab it opens. */
-function listen(page, captures, onCapture) {
+function listen(page, captures, onCapture, elsewhere = new Set()) {
   const base = page.url();
   const seen = new WeakSet();
   const handler = async (resp) => {
     try {
       const req = resp.request();
       if (!['xhr', 'fetch'].includes(req.resourceType())) return;
-      if (!/json/i.test(resp.headers()['content-type'] || '') || !sameSite(resp.url(), base)) return;
+      if (!/json/i.test(resp.headers()['content-type'] || '')) return;
+      if (!sameSite(resp.url(), base)) {   // not replayable from the bank's page; noted for support
+        try { if (elsewhere.size < 20) elsewhere.add(new URL(resp.url()).hostname); } catch { /* not an address */ }
+        return;
+      }
       const text = await resp.text();
       if (!text || text.length > MAX_BODY) return;
       const json = JSON.parse(text);
@@ -376,26 +454,86 @@ function listen(page, captures, onCapture) {
  * holdings: a bank's home page can show one, and the window closed before the user could reach the
  * portfolio screen.
  */
-async function learn(page, { today, waitMs, signal }) {
+async function learn(page, { today, waitMs, signal, lookEveryMs = LOOK_EVERY_MS }) {
   const captures = [];
   const candidates = [];
+  const elsewhere = new Set();
   let done;
-  const finished = new Promise((r) => { done = r; });
+  let over = false;
+  const finished = new Promise((r) => { done = () => { over = true; r(); }; });
   const check = () => {
     const fresh = candidatesIn(captures[captures.length - 1], today);   // each answer is looked at once
     if (fresh.length) candidates.push(...fresh);
   };
-  const stop = listen(page, captures, check);
+  const stop = listen(page, captures, check, elsewhere);
+
+  // The tables on the screen, looked at again and again while the window is open: a grid shows only
+  // the rows in view, so the papers of one table add up as the user scrolls, and the last look wins.
+  const tables = new Map();    // headers -> { kind, headers, rows } for the support file
+  const lists = new Map();     // headers -> { score, checked, at, papers: Map }
+  let looking = false;
+  const look = async () => {
+    if (looking || over) return;
+    looking = true;
+    try {
+      for (const seen of await screensOf(page)) {
+        for (const t of seen.tables) {
+          const sig = t.headers.join('|').slice(0, 600);
+          if (tables.size < 40 || tables.has(sig)) tables.set(sig, { where: maskUrl(seen.where), kind: t.kind, headers: t.headers.map(maskHeader), rows: t.rows.length });
+          const r = screenHoldings(t);
+          if (!r) continue;
+          const e = lists.get(sig) || { papers: new Map() };
+          for (const h of r.holdings) e.papers.set(h.id || h.name, h);
+          lists.set(sig, { ...e, score: r.score, checked: r.checked, at: Date.now() });
+        }
+      }
+    } catch { /* the window is closing */ } finally { looking = false; }
+  };
+  const looker = setInterval(look, lookEveryMs);
+  look();
+
   const timer = setTimeout(done, waitMs);
   const onClose = () => done();
   page.once('close', onClose);
   page.browser().once('disconnected', onClose);
   signal?.addEventListener('abort', onClose, { once: true });
   await finished;
-  clearTimeout(timer); stop();
+  clearTimeout(timer); clearInterval(looker); stop();
+
+  const support = { screen: [...tables.values()], answers: supportOutline(captures), otherSites: [...elsewhere] };
+  const list = [...lists.values()].sort((a, b) => b.score - a.score || b.at - a.at)[0];
+  if (list) {
+    const onScreen = [...list.papers.values()];
+    const tied = anchorToAnswers(captures, onScreen, today);
+    // With an answer tied to the screen the papers come from it (all the rows, and the cost when the
+    // bank sends it) and it is read again on every sync; without one, the screen itself is what was read.
+    return { mode: 'learn', found: true, source: 'screen', checked: list.checked, recipes: tied ? [tied.recipe] : [],
+      holdings: tied ? tied.holdings : onScreen, onScreen: onScreen.length, answers: captures.length, outline: support };
+  }
   const found = pickPortfolio(candidates);
-  if (found) return { mode: 'learn', found: true, recipes: found.recipes, holdings: found.holdings };
-  return { mode: 'learn', found: false, answers: captures.length, outline: supportOutline(captures) };
+  if (found) return { mode: 'learn', found: true, source: 'answers', recipes: found.recipes, holdings: found.holdings, answers: captures.length, outline: support };
+  return { mode: 'learn', found: false, answers: captures.length, outline: support };
+}
+
+/** What every open page of the bank (and every frame in it) shows as tables right now. */
+async function screensOf(page) {
+  let pages = [page];
+  try {
+    const ctx = page.browserContext();
+    const all = await page.browser().pages();
+    const mine = Array.isArray(all) ? all.filter((p) => p.browserContext() === ctx) : [];
+    if (mine.length) pages = mine;
+  } catch { /* only the page we have */ }
+  const out = [];
+  for (const p of pages) {
+    for (const frame of (typeof p.frames === 'function' ? p.frames() : [])) {
+      try {
+        const seen = await Promise.race([frame.evaluate(readScreenTables), new Promise((r) => { setTimeout(() => r(null), 2500); })]);
+        if (seen?.tables?.length) out.push(seen);
+      } catch { /* a frame that went away or refuses scripts */ }
+    }
+  }
+  return out;
 }
 
 /** Read: ask the site for the learned answers again, from inside the logged-in page. All of them or nothing. */
@@ -448,7 +586,7 @@ export function attachSecurities(scraper, job, out) {
       if (!page) throw new Error('no page');
       if (spec.mode === 'learn') job.onProgress?.('SECURITIES_LEARN');
       out.value = spec.mode === 'learn'
-        ? await learn(page, { today: job.today, waitMs: Math.min(LEARN_WAIT_MS, job.learnWaitMs || LEARN_WAIT_MS), signal: job.signal })
+        ? await learn(page, { today: job.today, waitMs: Math.min(LEARN_WAIT_MS, job.learnWaitMs || LEARN_WAIT_MS), signal: job.signal, lookEveryMs: job.lookEveryMs })
         : await read(page, (spec.recipes || []).map(cleanRecipe).filter(Boolean).slice(0, 6), job.today);
     } catch (e) {
       out.value = { mode: spec.mode, ok: false, found: false, error: scrub(e?.message || String(e)) };

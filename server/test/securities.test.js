@@ -423,3 +423,32 @@ test('learning: nothing is kept until the user confirms; a failed read leaves th
   // demo mode never offers learning
   assert.deepEqual(sec.learnStatus(db, { demo: true }), { available: false, connections: [], preview: null, miss: null });
 });
+
+test('learning: a portfolio read from the screen with no answer behind it is kept as of now, not as an automatic read', () => {
+  const conn = connection();
+  const c = { id: conn, company_id: 'hapoalim' };
+  const onScreen = [
+    { id: '5100001', name: 'קרן כספית שקלית לדוגמה', quantity: 40000, price: 102.5, value: 41000, cost: null, profit: null, returnPct: null, currency: 'ILS' },
+    { id: '5100002', name: 'קרן מחקה ת"א 125', quantity: 8000, price: 310.25, value: 24820, cost: null, profit: null, returnPct: null, currency: 'ILS' },
+  ];
+  sec.takeSecuritiesResult(db, c, { mode: 'learn', found: true, source: 'screen', recipes: [], holdings: onScreen, onScreen: 2, checked: true,
+    outline: { screen: [{ kind: 'grid', headers: ['שם נייר', 'כמות בתיק'], rows: 2 }], answers: [], otherSites: [] } }, { mode: 'learn', now: NOW, today: TODAY });
+  let st = sec.learnStatus(db);
+  assert.equal(st.preview.source, 'screen');
+  assert.equal(st.preview.auto, false);
+  assert.equal(Math.round(st.preview.total * 100), 6582000);
+  assert.equal(st.preview.holdings[0].price, 102.5);
+  // the outline of a run that found the portfolio is kept too, and has nothing of the user's in it
+  const file = join(process.env.FINORA_DATA_DIR, 'support', 'securities-outline.json');
+  const text = readFileSync(file, 'utf8');
+  assert.match(text, /"found": true/);
+  assert.ok(text.includes('כמות בתיק') && !text.includes('קרן כספית שקלית') && !text.includes('5100001') && !text.includes('41000'));
+
+  sec.confirmLearn(db, conn, { now: NOW, today: TODAY });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM sec_holdings WHERE connection_id = ?').get(conn).n, 2);
+  st = sec.learnStatus(db).connections.find((x) => x.id === conn);
+  assert.equal(st.ready, false, 'nothing to ask the site again');
+  assert.equal(st.read.manual, true);
+  assert.equal(st.read.count, 2);
+  assert.equal(sec.computeSecurities(db, TODAY).hasHoldings, true);
+});

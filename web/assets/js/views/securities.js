@@ -193,7 +193,8 @@ export function mountSecurities(container) {
 
     if (L.preview) {
       const p = L.preview;
-      const total = p.holdings.reduce((s, x) => s + (x.value || 0), 0);
+      const total = isNum(p.total) ? p.total : p.holdings.reduce((s, x) => s + (x.value || 0), 0);
+      const papers = p.count === 1 ? 'נייר אחד' : `${intText(p.count)} ניירות`;
       const yes = h('button', { class: 'btn primary', type: 'button' }, icon('check'), 'כן, זה התיק שלי');
       const no = h('button', { class: 'btn', type: 'button' }, 'לא, זה לא נכון');
       yes.addEventListener('click', async () => {
@@ -205,32 +206,39 @@ export function mountSecurities(container) {
       });
       return h('section', { class: 'panel sec-learn now' },
         h('h2', null, `זה התיק שלך ב${nameOf(p.connectionId)}?`),
-        h('p', null, `Finora זיהתה ${p.count === 1 ? 'נייר אחד' : `${intText(p.count)} ניירות`} בשווי כולל של `, money(total, { decimals: 0 }), '. שום דבר עוד לא נשמר: בדוק שהרשימה והסכומים נכונים.'),
+        h('p', null, p.source === 'screen' ? `Finora קראה ממסך התיק שבבנק ${papers} בשווי כולל של ` : `Finora זיהתה ${papers} בשווי כולל של `,
+          money(total, { decimals: 2 }), '. שום דבר עוד לא נשמר: בדוק שהרשימה והסכומים זהים למה שראית בבנק.'),
+        p.auto === false ? h('p', { class: 'sec-miss', role: 'status' }, icon('info'),
+          h('span', null, 'הפעם התיק נקרא מהמסך בלבד: Finora עוד לא מצאה איך למשוך אותו לבד בכל סנכרון. אחרי האישור הוא יישמר, ויתעדכן בכל פעם שתלחץ ״לעדכן מהבנק״.')) : null,
         h('div', { class: 'sec-scroll' }, h('table', { class: 'grid-table sec-table' },
-          h('thead', null, h('tr', null, h('th', null, 'נייר'), h('th', { class: 'num-col' }, 'כמות'), h('th', { class: 'num-col' }, 'שווי'), h('th', { class: 'num-col' }, 'עלה'))),
+          h('thead', null, h('tr', null, h('th', null, 'נייר'), h('th', { class: 'num-col' }, 'כמות'), h('th', { class: 'num-col' }, 'שער'), h('th', { class: 'num-col' }, 'שווי'), h('th', { class: 'num-col' }, 'עלה'))),
           h('tbody', null, p.holdings.map((x) => h('tr', null,
             h('th', { scope: 'row', class: 'sec-name' }, h('bdi', null, x.name), x.id ? h('span', { class: 'sec-id' }, h('bdi', { class: 'num' }, x.id)) : null),
             h('td', { class: 'num-col' }, h('bdi', { class: 'num' }, qtyText(x.quantity))),
-            h('td', { class: 'num-col' }, money(x.value, { decimals: 0 })),
+            h('td', { class: 'num-col' }, isNum(x.price) ? h('bdi', { class: 'num' }, qtyText(x.price)) : h('span', { class: 'muted' }, '—')),
+            h('td', { class: 'num-col' }, money(x.value, { decimals: 2 })),
             h('td', { class: 'num-col' }, isNum(x.cost) ? money(x.cost, { decimals: 0 }) : h('span', { class: 'muted' }, '—'))))))),
         h('div', { class: 'sec-actions' }, yes, no));
     }
 
     const rows = L.connections.map((c) => {
-      const learn = h('button', { class: c.ready ? 'btn small' : 'btn small primary', type: 'button' }, c.ready ? 'ללמד מחדש' : 'ללמד עכשיו');
+      // read from the screen once, with nothing to ask again on a sync: the same run refreshes it
+      const manual = !c.ready && c.read?.ok && c.read?.manual === true;
+      const learn = h('button', { class: c.ready || manual ? 'btn small' : 'btn small primary', type: 'button' }, c.ready ? 'ללמד מחדש' : manual ? 'לעדכן מהבנק' : 'ללמד עכשיו');
       learn.addEventListener('click', async () => {
         learn.disabled = true;
         // the app's own sync watcher follows the run from here (progress, and the refresh when it ends)
         try { await api.learnSecurities(c.id); wasLearning = true; await resumeIfRunning(); } catch (e) { toast(e.message, { kind: 'error' }); learn.disabled = false; }
       });
-      const stop = c.ready ? h('button', { class: 'btn small ghost', type: 'button' }, 'להפסיק למשוך') : null;
+      const stop = c.ready || manual ? h('button', { class: 'btn small ghost', type: 'button' }, 'להפסיק למשוך') : null;
       stop?.addEventListener('click', async () => {
         const ok = await confirmDialog({ title: 'להפסיק למשוך את התיק?', message: `הניירות של ${c.name} יוסרו מהכרטיסייה ולא יימשכו בסנכרון. ההפקדות, המשיכות וההיסטוריה של שווי התיק נשארות.`, confirmLabel: 'להפסיק', danger: true });
         if (!ok) return;
         try { data = await api.forgetSecurities(c.id); render(); } catch (e) { toast(e.message, { kind: 'error' }); }
       });
       const r = c.read;
-      const status = !c.ready ? (WHERE[c.companyId] ? `עוד לא נלמד · התיק באתר: ${WHERE[c.companyId]}` : 'עוד לא נלמד')
+      const status = manual ? `נקרא ממסך הבנק ${relativeTime(c.read.at) || ''} · מתעדכן כשלוחצים ״לעדכן מהבנק״`
+        : !c.ready ? (WHERE[c.companyId] ? `עוד לא נלמד · התיק באתר: ${WHERE[c.companyId]}` : 'עוד לא נלמד')
         : r?.ok ? `נמשך אוטומטית בכל סנכרון · נקרא ${relativeTime(r.at) || ''}`
           : r ? 'הקריאה האחרונה נכשלה: ייתכן שהבנק שינה את המסך. כדאי ללמד מחדש.' : 'נלמד. ייקרא בסנכרון הבא.';
       return h('li', null, h('span', { class: 'sec-c-name' }, h('bdi', null, c.name), h('span', { class: ['sec-c-status', c.ready && r && !r.ok ? 'bad' : null] }, status)), learn, stop);
@@ -244,8 +252,8 @@ export function mountSecurities(container) {
       L.miss ? h('p', { class: 'sec-miss', role: 'status' }, icon('info'),
         h('span', null, `בניסיון האחרון (${relativeTime(L.miss.at) || dateShort(L.miss.at.slice(0, 10))}) לא זוהה מסך של ניירות ערך. `,
           L.miss.answers ? 'האתר נטען, אבל לא נמצאה בו רשימה שנראית כמו תיק. אפשר לנסות שוב ולהישאר במסך התיק כמה שניות.' : 'לא התקבלו נתונים מהאתר אחרי הכניסה. אפשר לנסות שוב.',
-          L.miss.file ? ' נשמר קובץ עם מבנה הנתונים בלבד (בלי סכומים, מספרים או שמות) כדי שאפשר יהיה להתאים את Finora לבנק.' : '')) : null,
-      h('p', { class: 'sec-note' }, 'Finora רק קוראת את מה שהאתר מציג לך: היא לא לוחצת, לא מקלידה ולא מבצעת שום פעולה בתיק.'));
+          L.miss.file ? ' נשמר קובץ עם מבנה המסך בלבד (בלי סכומים, מספרים או שמות) כדי שאפשר יהיה להתאים את Finora לבנק.' : '')) : null,
+      h('p', { class: 'sec-note' }, 'Finora רק קוראת את מה שהאתר מציג לך: היא לא לוחצת, לא מקלידה ולא מבצעת שום פעולה בתיק. בכל לימוד נשמר במחשב הזה קובץ עם מבנה המסך בלבד (כותרות העמודות ושמות השדות, בלי סכומים ובלי שמות ניירות); הוא לא נשלח לשום מקום.'));
   }
 
   // The learning sync ends: the list found (or the miss) is on the server.

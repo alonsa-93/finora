@@ -11,7 +11,7 @@ import { toILS, toAgorot } from './money.js';
 import { getSetting, setSetting, tx } from './db.js';
 import { daysBetween } from './dates.js';
 import { companyMeta } from './companies.js';
-import { cleanRecipe } from './sec-learn.js';
+import { cleanRecipe, maskUrl } from './sec-learn.js';
 import { dataDir } from './config.js';
 import { log } from './log.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -192,7 +192,7 @@ export function storeHoldings(db, connectionId, holdings, { now, today, confirme
 
 const recipesKey = (id) => `securities.recipes:${id}`;
 const readKey = (id) => `securities.read:${id}`;     // { at, ok, error?, count? } of the last automatic read
-let preview = null;   // found in a learning run, in memory until the user confirms: { connectionId, recipes, holdings, at }
+let preview = null;   // found in a learning run, in memory until the user confirms: { connectionId, recipes, holdings, at, source }
 let miss = null;      // the last learning run that found nothing: { connectionId, at, answers, file }
 
 /** The confirmed recipes of a connection (none until its portfolio screen was learned). */
@@ -207,23 +207,28 @@ export function recipesOf(db, connectionId) {
  */
 export function takeSecuritiesResult(db, conn, sec, { mode, now, today }) {
   if (mode === 'learn') {
-    if (sec?.found && Array.isArray(sec.holdings) && sec.holdings.length) {
-      const recipes = (sec.recipes || []).map(cleanRecipe).filter(Boolean);
-      if (recipes.length) {
-        preview = { connectionId: conn.id, recipes, holdings: sec.holdings.slice(0, 500), at: now };
-        miss = null;
-        log.info(`securities connection=${conn.id} learned lists=${recipes.length} papers=${sec.holdings.length}`);
-        return `זוהו ${sec.holdings.length} ניירות ערך: צריך לאשר אותם בכרטיסיית ניירות הערך`;
-      }
-    }
-    // Not recognised: keep the outline of what the site sent (names of fields only) so it can be supported.
+    // Every learning run leaves the outline of what the site showed and sent: the headers of the
+    // tables and the names of the fields, never an amount, a number or a paper's name. It stays on
+    // this computer; with it the reading can be fitted to a bank Finora has not met.
+    const recipes = sec?.found ? (sec.recipes || []).map(cleanRecipe).filter(Boolean) : [];
+    const fromScreen = sec?.source === 'screen';
+    const found = Boolean(sec?.found && Array.isArray(sec.holdings) && sec.holdings.length && (recipes.length || fromScreen));
     let file = null;
     try {
       const dir = join(dataDir(), 'support');
       mkdirSync(dir, { recursive: true });
       file = join(dir, 'securities-outline.json');
-      writeFileSync(file, JSON.stringify({ at: now, company: conn.company_id, answers: sec?.answers || 0, error: sec?.error || null, outline: sec?.outline || [] }, null, 1));
+      writeFileSync(file, JSON.stringify({ at: now, company: conn.company_id, found, source: sec?.source || null, lists: recipes.length,
+        papers: found ? sec.holdings.length : 0, onScreen: sec?.onScreen ?? null, checked: sec?.checked ?? null,
+        fields: recipes.map((r) => ({ url: maskUrl(r.url), path: r.path, map: r.map })),
+        answers: sec?.answers || 0, error: sec?.error || null, outline: sec?.outline || [] }, null, 1));
     } catch (e) { file = null; log.warn(`securities outline not written: ${e?.message}`); }
+    if (found) {
+      preview = { connectionId: conn.id, recipes, holdings: sec.holdings.slice(0, 500), at: now, source: fromScreen ? 'screen' : 'answers' };
+      miss = null;
+      log.info(`securities connection=${conn.id} learned source=${preview.source} lists=${recipes.length} papers=${sec.holdings.length} on_screen=${sec.onScreen ?? '-'}`);
+      return `זוהו ${sec.holdings.length} ניירות ערך: צריך לאשר אותם בכרטיסיית ניירות הערך`;
+    }
     miss = { connectionId: conn.id, at: now, answers: sec?.answers || 0, file };
     log.info(`securities connection=${conn.id} learn found nothing answers=${sec?.answers || 0}`);
     return 'מסך ניירות הערך לא זוהה';
@@ -250,7 +255,9 @@ export function learnStatus(db, { demo = false } = {}) {
     })),
     preview: !demo && preview ? {
       connectionId: preview.connectionId, at: preview.at, count: preview.holdings.length,
-      holdings: preview.holdings.slice(0, 100).map((h) => ({ id: h.id || '', name: h.name, quantity: h.quantity, value: h.value, cost: h.cost })),
+      source: preview.source, auto: preview.recipes.length > 0,
+      total: preview.holdings.reduce((s, h) => s + (Number(h.value) || 0), 0),
+      holdings: preview.holdings.slice(0, 100).map((h) => ({ id: h.id || '', name: h.name, quantity: h.quantity, price: h.price, value: h.value, cost: h.cost })),
     } : null,
     miss: demo ? null : miss,
   };
@@ -259,9 +266,12 @@ export function learnStatus(db, { demo = false } = {}) {
 /** The user looked at the list and said it is the portfolio: keep the recipe, store the holdings. */
 export function confirmLearn(db, connectionId, { now, today }) {
   if (!preview || preview.connectionId !== connectionId) throw Object.assign(new Error('אין רשימה שמחכה לאישור.'), { status: 409 });
-  setSetting(db, recipesKey(connectionId), preview.recipes);
+  // Read from the screen with no answer to ask again: the papers are kept as of now, and an older
+  // recipe (it was replaced by this reading) goes.
+  if (preview.recipes.length) setSetting(db, recipesKey(connectionId), preview.recipes);
+  else db.prepare('DELETE FROM settings WHERE key = ?').run(recipesKey(connectionId));
   const count = storeHoldings(db, connectionId, preview.holdings, { now, today });
-  setSetting(db, readKey(connectionId), { at: now, ok: true, count });
+  setSetting(db, readKey(connectionId), { at: now, ok: true, count, ...(preview.recipes.length ? {} : { manual: true }) });
   preview = null;
   return count;
 }

@@ -404,7 +404,7 @@ bank's portfolio screen (below).
   are `null` without holdings. `paper`: the papers held today against what the bank says they cost.
 - `moves`: the latest 300, newest first. `kind`: `buy | sell | redeem | dividend | interest | fee | tax | in | out`.
 - `learn` (`available: false` in demo mode): which bank connections can be learned and which are;
-  `preview` (`{ connectionId, at, count, holdings: [{ id, name, quantity, value, cost }] }`) is a list
+  `preview` (`{ connectionId, at, count, source: "screen" | "answers", auto, total, holdings: [{ id, name, quantity, price, value, cost }] }`) is a list
   found by a learning run that waits for the user's yes; `miss` (`{ connectionId, at, answers, file }`)
   is the last run that recognised nothing.
 
@@ -412,11 +412,20 @@ bank's portfolio screen (below).
 There is no public description of the banks' securities pages, so Finora learns each one once:
 - `POST /api/securities/learn { "connectionId": 1 }` → 202 sync-status. Real mode, a bank connection,
   no other sync running. A visible sync like `interactive`; after the usual fetch the window stays
-  open (up to 5 minutes) and the user opens the portfolio screen. Finora only listens to the JSON
-  answers the site loads (same site, read only: it never clicks or types there) and looks for a list
-  where quantity × price = value on most rows. Learning ends when the user closes the bank window (or
-  after 5 minutes), never on the first list found: a home page can show one before the user reaches
-  the portfolio. Every list seen is weighed then, and a list inside a bigger one is dropped.
+  open (up to 5 minutes) and the user opens the portfolio screen. Finora never clicks or types
+  there. It reads two things: the tables on the screen (`sec-screen.js`: HTML tables, ARIA grids,
+  and text only laid out as a table), where the portfolio is known by its headers ("שם נייר",
+  "כמות", "שער", "שווי": the same words at every bank); and the JSON answers the site loads (same
+  site). Learning ends when the user closes the bank window (or after 5 minutes). The papers seen
+  on the screen are what the user is asked to confirm. The answer that carries those same papers
+  (matched by each paper's number, quantity and value, so field names do not matter) becomes the
+  recipe for later syncs; without such an answer the papers are kept as read from the screen
+  (`preview.auto: false`, later `read.manual: true`: refreshed by running the same step again).
+  With no portfolio on the screen, a JSON list is offered only when quantity × price = value holds
+  on its rows (a list of market indices once passed without that).
+- Every learning run writes `support/securities-outline.json` in the data folder: the headers of
+  the tables seen, the names of the fields and masked addresses, never an amount, a number or a
+  paper's name. It is what a bank Finora has not met is fitted with.
 - Nothing is kept until `POST /api/securities/learn/confirm { "connectionId": 1 }` (409
   `NOTHING_TO_CONFIRM` without a waiting list); `POST /api/securities/learn/discard` drops it. The
   confirmed recipe (address with the date as a placeholder, GET or POST, the path of the list and
